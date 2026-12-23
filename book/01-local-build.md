@@ -253,9 +253,12 @@ Check the lock first, even if the library is still broken.
 
 ## Take it for a Spin
 
-This separate human exercise uses the same absolute paths and `LY` from
-above. It compiles local code in a new temporary directory. No network,
-credentials or changes to the library checkouts. First build the summary.
+Paste this whole block into a fresh terminal. It builds `ly` from source
+before using it to build the summary. You don't need to run the exercises
+or set any variables first. Adjust `projects` and the checkout paths if
+your layout differs. You'll need the built compiler with its adjacent
+stdlib, Bash, Python 3 and `cc`. Everything we build goes into one scratch
+directory. No network, credentials or changes to the library checkouts.
 Then we'll deliberately hide the codec project. Expect a directory error
 and no new executable. Restore it and build again. Notice which manifest
 knows where the codec lives.
@@ -263,9 +266,15 @@ knows where the codec lives.
 ```sh
 (
 set -eu
-export LYRIC
+projects="$HOME/projects"
+export LYRIC="$projects/lyric-candidate/build/O2/lyric"
+JSON="$projects/lyric-libs/lyric-json/json"
+UTF8="$projects/lyric-libs/lyric-utf8/utf8"
 spin=$(mktemp -d)
 echo "Scratch directory: $spin"
+bash "$projects/ly/build.sh" "$LYRIC" "$JSON" "$UTF8" "$spin/tools"
+LY="$spin/tools/ly"
+test -x "$LY"
 cd "$spin"
 mkdir -p app/src reader codec
 cp "$JSON/../examples/summary/main.ly" app/src/
@@ -294,5 +303,4 @@ mv ../hidden ../codec
 Both programs should print `{"library":"json","edition":2,"moduleCount":2}`.
 Between them look for the missing codec path, not just any failure. We
 never taught the application the name `utf8`. Remove only the printed
-scratch directory when finished; keep the exercise build until you're done
-using `ly`.
+scratch directory when finished. Running the block again builds a fresh `ly`.
