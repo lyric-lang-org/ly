@@ -39,7 +39,8 @@ system OpenSSL loaded at runtime. Report the distinction.
 
 Give `lyric` explicit module locations. No network access, catalog policy or
 mandatory manifest belongs in the compiler. A plain local build must still work.
-The exact compiler interface is open. A list of directories searched in order
+The local prototype passes `--bind FROM NAME TO` for each dependency.
+Both directories are source roots; NAME belongs to FROM. A list of directories searched in order
 is tempting, but which `common` would JSON import if the application has one too?
 
 A library is distributed as releases. A module is a directory loaded by import.
