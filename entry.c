@@ -31,6 +31,31 @@ static char *output;
 // Planning failures never start a compiler. Preserve that failure by default.
 static int build_status = 1;
 
+// The caller owns the arguments and keeps scratch alive until the child exits.
+static int launch_and_wait(char **args) {
+    pid_t child;
+    int error = posix_spawn(&child, args[0], NULL, NULL, args, environ);
+    if (error) {
+        errno = error;
+        perror(args[0]);
+        return -1;
+    }
+    int status;
+    while (waitpid(child, &status, 0) < 0) {
+        if (errno != EINTR) {
+            perror("ly: wait for child");
+            return -1;
+        }
+    }
+    if (WIFEXITED(status)) {
+        return WEXITSTATUS(status);
+    }
+    if (WIFSIGNALED(status)) {
+        return 128 + WTERMSIG(status);
+    }
+    return -1;
+}
+
 // Wait for the compiler so its input files can be reclaimed after this call.
 int32_t project_compile(const uint8_t *bytes, uint64_t size) {
     if (!size || bytes[size - 1]) return -1;
@@ -50,27 +75,12 @@ int32_t project_compile(const uint8_t *bytes, uint64_t size) {
     }
     args[n++] = "-o";
     args[n] = output;
-    pid_t child;
-    int error = posix_spawn(&child, compiler, NULL, NULL, args, environ);
+    int result = launch_and_wait(args);
     free(args);
-    if (error) {
-        errno = error;
-        perror(compiler);
-        return -1;
+    if (result >= 0) {
+        build_status = result;
     }
-    int status;
-    while (waitpid(child, &status, 0) < 0) {
-        if (errno != EINTR) {
-            perror("ly: wait for compiler");
-            return -1;
-        }
-    }
-    if (WIFEXITED(status)) {
-        build_status = WEXITSTATUS(status);
-    } else if (WIFSIGNALED(status)) {
-        build_status = 128 + WTERMSIG(status);
-    }
-    return build_status;
+    return result;
 }
 
 #include <fcntl.h>
@@ -101,14 +111,18 @@ int32_t update_finished(void) {
 
 int main(int argc, char **argv) {
     updating = argc == 2 && !strcmp(argv[1], "update");
+    int running = argc == 2 && !strcmp(argv[1], "run");
+    char program[sizeof(scratch) + sizeof("/program")];
     if (!updating) {
         compiler = getenv("LYRIC");
-        if (argc != 4 || strcmp(argv[1], "build") || strcmp(argv[2], "-o") ||
-            !argv[3][0] || !compiler || compiler[0] != '/') {
-            fputs("usage: LYRIC=/absolute/path/to/lyric ly build -o OUTPUT\n       ly update\n", stderr);
+        int building = argc >= 2 && !strcmp(argv[1], "build");
+        int named = building && argc == 4 && !strcmp(argv[2], "-o") && argv[3][0];
+        if ((!running && !named && !(building && argc == 2)) || !compiler || compiler[0] != '/') {
+            fputs("usage: LYRIC=/absolute/path/to/lyric ly build [-o OUTPUT]\n"
+                  "       LYRIC=/absolute/path/to/lyric ly run\n       ly update\n", stderr);
             return 2;
         }
-        output = argv[3];
+        output = named ? argv[3] : "a.out";
     }
     // Replacing the lockfile changes its inode. Coordinate on its parent instead.
     int guard = open(".", O_RDONLY | O_CLOEXEC);
@@ -117,8 +131,23 @@ int main(int argc, char **argv) {
         if (guard >= 0) close(guard);
         return 1;
     }
+    if (running) {
+        // Never launch an old project output, even if the compiler produces nothing.
+        if (!build_directory()) {
+            perror("ly: cannot create private run directory");
+            close(guard);
+            return 1;
+        }
+        snprintf(program, sizeof(program), "%s/program", scratch);
+        output = program;
+    }
     lyric_entry();
     close(guard);
+    if (running && build_status == 0) {
+        char *args[] = {program, NULL};
+        int result = launch_and_wait(args);
+        build_status = result < 0 ? 1 : result;
+    }
     if (owns_scratch && removefile(scratch, NULL, REMOVEFILE_RECURSIVE) != 0) {
         perror("ly: cannot remove temporary build directory");
         if (build_status == 0) {

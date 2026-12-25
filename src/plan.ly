@@ -1,7 +1,7 @@
 import common
 alias std.relations as relations
 
-extern "C" func fetch_local(repo: [u8], reference: [u8], out: ref [u8], oid: ref [u8]) -> u64
+extern "C" func fetch_tag(repo: [u8], reference: [u8], out: ref [u8], oid: ref [u8]) -> u64
 extern "C" func ensure_commit(origin: [u8], oid: [u8]) -> i32
 extern "C" func checkout_local(directory: [u8], oid: [u8], tree: ref [u8]) -> i32
 
@@ -61,6 +61,10 @@ class Build {
     }
 
     ffi func resolve_git(self, const app: [u8], owner: Project, const name: [u8], git: [u8], tag: [u8], const route: [u8], var origin: [u8]) -> Result<[u8]> {
+        if hosted_origin(owner.identity) && !hosted_origin(git) {
+            let message = f"{route}: hosted projects require HTTPS Git dependencies"
+            return Result<[u8]>.Err(Status.error(StatusCode.InvalidArgument, message))
+        }
         let key = owner.identity
         var expected_tree: [u8] = []
         var location: [u8] = []
@@ -77,6 +81,8 @@ class Build {
             if len(commit) == 0u64 {
                 return Result<[u8]>.Err(Status.error(StatusCode.FailedPrecondition, f"lyric.lock does not match {route} at {tag}"))
             }
+        } else if hosted_origin(git) {
+            location = copy git
         } else {
             location = owner.repository_path(app, git)?
         }
@@ -86,7 +92,7 @@ class Build {
             let message = f"{route}: lyric.lock expects tree {expected_tree}, but commit {commit} has tree {tree}"
             return Result<[u8]>.Err(Status.error(StatusCode.DataLoss, message))
         }
-        origin = if self.locked { copy location } else { lock_path(app, location) }
+        origin = if self.locked || hosted_origin(location) { copy location } else { lock_path(app, location) }
         if !self.locked {
             self.pins.push(Pin(copy key, copy name, git, tag, copy origin, commit, tree))
         }
@@ -112,13 +118,13 @@ class Build {
             var reference = f"refs/tags/{tag}"
             reference.push(0u8)
             commit.resize(66u64)
-            count = fetch_local(native_path, reference, ref snapshot, ref commit)
+            count = fetch_tag(native_path, reference, ref snapshot, ref commit)
             var end_index = 0u64
             while end_index < len(commit) && commit[end_index] != 0u8 { end_index += 1u64 }
             commit.truncate(end_index)
         }
         if count == 0u64 || !valid_commit(commit) {
-            return Result<[u8]>.Err(Status.error(StatusCode.Unavailable, f"cannot prepare {location} at tag {tag}"))
+            return Result<[u8]>.Err(Status.error(StatusCode.Unavailable, f"{route}: cannot prepare {location} at tag {tag}"))
         }
         snapshot.truncate(count)
         let size = len(commit)
@@ -224,6 +230,52 @@ class Project {
     pub func key_equals(self, key: [u8]) -> bool { return self.directory == key }
 }
 
+// Private extractions contain no symlinks. Check every step before realpath,
+// not just the destination: even a failed lookup can leave the snapshot.
+func stays_inside(const parent: [u8], const request: [u8]) -> bool {
+    if len(request) == 0u64 || request[0] == '/' {
+        return false
+    }
+    var depth = 0u64
+    if parent != "." {
+        depth = 1u64
+        for byte in parent {
+            if byte == '/' {
+                depth += 1u64
+            }
+        }
+    }
+    var i = 0u64
+    while i < len(request) {
+        let start = i
+        while i < len(request) && request[i] != '/' {
+            i += 1u64
+        }
+        let size = i - start
+        if size == 2u64 && request[start] == '.' && request[start + 1u64] == '.' {
+            if depth == 0u64 {
+                return false
+            }
+            depth -= 1u64
+        } else if size != 0u64 && (size != 1u64 || request[start] != '.') {
+            depth += 1u64
+        }
+        if i < len(request) {
+            i += 1u64
+        }
+    }
+    return true
+}
+
+ffi func resolve_manifest_directory(const base: [u8], const request: [u8],
+                           const extraction: [u8], const route: [u8]) -> Result<[u8]> {
+    if len(extraction) != 0u64 && !stays_inside(lock_path(extraction, base), request) {
+        let message = f"{route}: local path leaves snapshot: {request}"
+        return Result<[u8]>.Err(Status.error(StatusCode.InvalidArgument, message))
+    }
+    return resolve_directory(base, request)
+}
+
 class Build {
     ffi func admit(self, path: [u8], const route: [u8], const identity: [u8], const extraction: [u8]) -> Result<[u8]> {
         let known = self.projects.get(path)
@@ -239,7 +291,7 @@ class Build {
                 return Result<[u8]>.Err(Status.error(problem.code(), message))
             }
         }
-        var root = resolve_directory(path, document.source)?
+        var root = resolve_manifest_directory(path, document.source, extraction, route)?
         // Different manifests cannot supply competing bindings to one compiler root.
         var cursor = self.projects.get_first()
         while cursor != null {
@@ -275,7 +327,7 @@ class Build {
                 var path: [u8] = []
                 match request.origin {
                     Local(relative) => {
-                        path = resolve_directory(owner.directory, relative)?
+                        path = resolve_manifest_directory(owner.directory, relative, owner.extraction, route)?
                         if len(owner.extraction) == 0u64 {
                             identity = lock_path(directory, path)
                         } else {
@@ -290,7 +342,9 @@ class Build {
                                 identity.truncate(len(identity) - len(parent) - 1u64)
                             }
                             if suffix != "." {
-                                identity = f"{identity}/{suffix}"
+                                // The suffix names a project inside the snapshot, not a URL path.
+                                let separator = if hosted_origin(identity) { "#" } else { "/" }
+                                identity = f"{identity}{separator}{suffix}"
                             }
                         }
                     }

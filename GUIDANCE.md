@@ -69,6 +69,25 @@ project. Fetching is not permission to execute. Defer remote execution and
 parallel downloads. Develop independent graders alongside the implementation;
 test the walkthrough in a fresh shell without running the exercises first.
 
+## When to move on from `ly`
+
+Finish Chapter 3 with the hosted JSON → UTF-8 build, including cold and
+offline replay, retained graders, independent reconstruction and a human
+walkthrough. Then distribute a matched compiler, standard library and `ly`
+through lyriclang.org. On a clean Mac with the documented prerequisites,
+start without either Lyric tool installed and build the application from
+its sources and manifest. That's the stopping point for this round of `ly`.
+
+Next, execute the existing Ensemble construction book in Lyric. Use its
+behavioral requirements and graders, not a line-by-line translation of the
+C# implementation. Let real application needs drive the first native
+library boundary. Build missing libraries with their own construction
+knowledge and checks. Carry what we learn into the Puffin codebook.
+
+Don't make a catalog, private authentication, automated publishing,
+parallel downloads or a general native dependency manager prerequisites
+for that experiment.
+
 ## How `ly` and the compiler divide the work
 
 Give `lyric` explicit module locations. No network access, catalog policy or

@@ -19,3 +19,7 @@ func parse_manifest(const input: [u8], var at: u64) -> Result<Manifest>
 
 // Read one manifest file. The byte offset applies to parse failures only.
 func load_manifest(const path: [u8], var at: u64) -> Result<Manifest>
+
+// Prefix recognition alone does not validate a decoded Git request.
+func hosted_origin(const location: [u8]) -> bool
+func valid_git_locator(const location: [u8]) -> bool

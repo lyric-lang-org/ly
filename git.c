@@ -7,13 +7,25 @@ extern const char *build_directory(void);
 #include <unistd.h>
 #include <sys/wait.h>
 #include <errno.h>
-static int run_git(char *const argv[], int output) {
+// Restrict each fetch to its own transport, never expanding the caller's list.
+static int transport_allowed(const char *protocol) {
+    const char *item = getenv("GIT_ALLOW_PROTOCOL");
+    if (!item) return 1;
+    while (*item) {
+        size_t size = strcspn(item, ":");
+        if (size == strlen(protocol) && !memcmp(item, protocol, size)) return 1;
+        item += size;
+        if (*item) ++item;
+    }
+    return 0;
+}
+
+static int launch_git(char *const argv[], int output, char *permission) {
     pid_t child = fork();
     if (child == 0) {
         char *env[] = {"PATH=/usr/bin:/bin", "GIT_CONFIG_GLOBAL=/dev/null",
                        "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
-                       getenv("GIT_ALLOW_PROTOCOL") && !*getenv("GIT_ALLOW_PROTOCOL")
-                           ? "GIT_ALLOW_PROTOCOL=" : "GIT_ALLOW_PROTOCOL=file", NULL};
+                       permission, NULL};
         if (output >= 0 && dup2(output, STDOUT_FILENO) < 0) _exit(126);
         execve("/usr/bin/git", argv, env);
         _exit(127);
@@ -25,6 +37,30 @@ static int run_git(char *const argv[], int output) {
     }
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
+// Cache operations never need transport, even if Git could lazily fetch.
+static int run_git(char *const argv[], int output) {
+    return launch_git(argv, output, "GIT_ALLOW_PROTOCOL=");
+}
+
+static int fetch_ref(char *store, char *repo, char *spec) {
+    char *permission = "GIT_ALLOW_PROTOCOL=";
+    if (repo[0] == '/' && transport_allowed("file")) {
+        permission = "GIT_ALLOW_PROTOCOL=file";
+    }
+    if (!strncmp(repo, "https://", 8)) {
+        if (!transport_allowed("https")) {
+            fputs("ly: HTTPS transport disabled\n", stderr);
+            return 0;
+        }
+        permission = "GIT_ALLOW_PROTOCOL=https";
+    }
+    char *args[] = {"git", "-C", store, "-c", "http.followRedirects=false",
+                    "-c", "credential.helper=", "fetch", "-q", "--no-tags",
+                    "--no-write-fetch-head", "--no-recurse-submodules",
+                    "--", repo, spec, NULL};
+    return launch_git(args, -1, permission);
+}
+
 static int git_probe(char *const argv[]) {
     return run_git(argv, -1);
 }
@@ -49,12 +85,13 @@ static int cache_path(char *store, size_t capacity) {
     return size > 0 && (size_t)size < capacity;
 }
 
-uint64_t fetch_local(char *repo, uint64_t n, char *ref, uint64_t m,
+uint64_t fetch_tag(char *repo, uint64_t n, char *ref, uint64_t m,
                      uint8_t *out, uint64_t cap, uint8_t *oid, uint64_t room) {
     const char *root = build_directory();
     char store[1024], dir[96], temporary[128], query[160], refspec[2048];
     if (!root || !cache_path(store, sizeof(store)) || room < 66 || !n || !m ||
-        repo[0] != '/' || repo[n-1] || ref[m-1]) {
+        repo[n-1] || ref[m-1] || strlen(repo) != n-1 || strlen(ref) != m-1 ||
+        (repo[0] != '/' && strncmp(repo, "https://", 8))) {
         return 0;
     }
     int length = snprintf(dir, sizeof(dir), "%s/source.XXXXXXXX", root);
@@ -71,8 +108,7 @@ uint64_t fetch_local(char *repo, uint64_t n, char *ref, uint64_t m,
     if (size < 0 || (size_t)size >= sizeof(refspec)) {
         return 0;
     }
-    if (!git_probe((char *[]){"git", "-C", store, "fetch", "-q", "--no-tags", "--no-write-fetch-head",
-                               "--no-recurse-submodules", "--", repo, refspec, NULL})) {
+    if (!fetch_ref(store, repo, refspec)) {
         return 0;
     }
     int ok = 0;
@@ -178,7 +214,7 @@ int32_t checkout_local(char *dir, uint64_t n, char *oid, uint64_t m, char *tree,
     return fclose(entries) == 0 && ok;
 }
 
-// Scratch local origins only. Never resolve a tag to repair a missing object.
+// Never resolve a tag to repair a missing object.
 int32_t ensure_commit(char *origin, uint64_t n, char *oid, uint64_t m) {
     char store[1024], spec[160], repo[4096];
     if (n < 2 || origin[0] == '/' || origin[n-1] || strlen(origin) != n-1 ||
@@ -196,18 +232,22 @@ int32_t ensure_commit(char *origin, uint64_t n, char *oid, uint64_t m) {
     if (git_probe(probe)) {
         return 1;
     }
-    char *base = getcwd(NULL, 0);
-    if (!base) {
-        return 0;
-    }
-    int length = snprintf(repo, sizeof(repo), "%s/%s", base, origin);
-    free(base);
-    if (length < 0 || (size_t)length >= sizeof(repo)) {
-        return 0;
-    }
     snprintf(spec, sizeof(spec), "%s:refs/ly/pins/%s", oid, oid);
-    if (!git_probe((char *[]) {"git", "-C", store, "fetch", "-q", "--no-tags", "--no-write-fetch-head",
-                              "--no-recurse-submodules", "--", repo, spec, NULL})) {
+    // Anchor only local origins before Git changes directories.
+    char *source = origin;
+    if (strncmp(origin, "https://", 8)) {
+        char *base = getcwd(NULL, 0);
+        if (!base) {
+            return 0;
+        }
+        int length = snprintf(repo, sizeof(repo), "%s/%s", base, origin);
+        free(base);
+        if (length < 0 || (size_t)length >= sizeof(repo)) {
+            return 0;
+        }
+        source = repo;
+    }
+    if (!fetch_ref(store, source, spec)) {
         return 0;
     }
     return git_probe(probe);

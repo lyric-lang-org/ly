@@ -35,6 +35,10 @@ func read_origin(const input: [u8], var at: u64, start: u64) -> Result<Dependenc
                 at = key_start
                 return Result<DependencySource>.Err(Status.error(StatusCode.InvalidArgument, "invalid git repository"))
             }
+            if !valid_git_locator(repository) {
+                at = key_start
+                return Result<DependencySource>.Err(Status.error(StatusCode.InvalidArgument, "invalid Git locator"))
+            }
         } else if key == "tag" && len(tag) == 0u64 {
             tag = json.string_value(input, at)?
             if !usable(tag) {
@@ -119,4 +123,79 @@ func load_manifest(const path: [u8], var at: u64) -> Result<Manifest> {
     } while count != 0u64
     file.close()?
     return parse_manifest(bytes, at)
+}
+
+// Recognize the transport before attempting any filesystem lookup.
+func hosted_origin(const location: [u8]) -> bool {
+    let prefix = "https://"
+    if len(location) < len(prefix) { return false }
+    var i = 0u64
+    while i < len(prefix) {
+        if location[i] != prefix[i] { return false }
+        i += 1u64
+    }
+    return true
+}
+
+func locator_alphanumeric(octet: u8) -> bool {
+    return (octet >= 'a' && octet <= 'z') || (octet >= 'A' && octet <= 'Z') || (octet >= '0' && octet <= '9')
+}
+
+// Check the spelling before normalization. An explicit ./ can disambiguate
+// a local directory whose name contains a colon.
+func valid_git_locator(const location: [u8]) -> bool {
+    if !hosted_origin(location) {
+        for octet in location {
+            if octet == '/' {
+                return true
+            }
+            if octet == ':' {
+                return false
+            }
+        }
+        return len(location) != 0u64
+    }
+
+    // Only ordinary host labels, never user information or a port.
+    var i = 8u64
+    var label = i
+    while i < len(location) && location[i] != '/' {
+        let octet = location[i]
+        if octet == '.' {
+            if i == label || location[i - 1u64] == '-' {
+                return false
+            }
+            label = i + 1u64
+        } else if !locator_alphanumeric(octet) && (octet != '-' || i == label) {
+            return false
+        }
+        i += 1u64
+        if i - label > 63u64 {
+            return false
+        }
+    }
+    if i == label || i > 261u64 || location[i - 1u64] == '-' || i == len(location) {
+        return false
+    }
+
+    // No escaping, query, fragment or directory traversal in repository paths.
+    while i < len(location) {
+        i += 1u64
+        let start = i
+        while i < len(location) && location[i] != '/' {
+            let octet = location[i]
+            if !locator_alphanumeric(octet) && octet != '-' && octet != '_' && octet != '.' && octet != '~' {
+                return false
+            }
+            i += 1u64
+        }
+        let width = i - start
+        if width == 0u64 || (width == 1u64 && location[start] == '.') {
+            return false
+        }
+        if width == 2u64 && location[start] == '.' && location[start + 1u64] == '.' {
+            return false
+        }
+    }
+    return true
 }

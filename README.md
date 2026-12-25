@@ -1,14 +1,17 @@
 # ly — the Lyric package manager
 
 `ly` builds [Lyric](https://github.com/lyric-lang-org/lyric) programs from
-editable projects and tagged snapshots in trusted local Git repositories.
-It reads `lyric.json` in the current directory and follows dependencies
-through their own manifests. It does not fetch hosted repositories or run
-manifest hooks.
+editable projects and tagged Git snapshots, local or over HTTPS. It reads
+`lyric.json` in the current directory and follows dependencies through their
+own manifests. It does not run manifest hooks.
 
-- `ly build -o OUTPUT` builds a program. The first build with Git dependencies
+- `ly build` writes `a.out` in the current directory. Use `ly build -o OUTPUT`
+  to choose another path. The first build with Git dependencies
   records the selected commits and trees in `lyric.lock`. Later builds reuse
   those decisions even if a tag moves.
+- `ly run` builds the current local project to a private path and runs it.
+  It leaves `a.out` alone. Run only projects whose code and dependencies
+  you trust. There is no `ly run URL`.
 - `ly update` deliberately reselects Git dependencies without compiling.
   If a dependency fails, the previous lock stays in place.
 
@@ -37,6 +40,16 @@ python3 -B graders/revisions.py "$LY" "$LYRIC"
 python3 -B graders/identity.py "$LY" "$LYRIC"
 python3 -B graders/replay.py "$LY" "$LYRIC"
 python3 -B graders/transitive.py "$LY" "$LYRIC" "$JSON" "$UTF8"
+```
+
+Chapter 3 also needs Python TLS support, `/usr/bin/openssl`, Git’s
+`http-backend` and a loopback listener for its temporary HTTPS server.
+
+```bash
+python3 -B graders/https.py "$LY" "$LYRIC"
+python3 -B graders/snapshot.py "$LY"
+python3 -B graders/loopback.py "$LY" "$LYRIC"
+python3 -B graders/cli.py "$LY" "$LYRIC"
 ```
 
 ## Local manifests
@@ -88,8 +101,17 @@ an existing lock. Editable dependencies are not pinned.
 
 Keep `lyric.lock` with your application. The cache under `$HOME/.ly/objects.git`
 can supply locked snapshots offline. If a commit is missing, `ly` tries to
-recover that exact commit from the recorded local repository. It won't
+recover that exact commit from the recorded origin. It won't
 substitute the current tag. A cache is not a backup.
+
+## Hosted Git dependencies
+
+Replace the local `git` value with a direct public HTTPS repository URL
+and name an existing tag. Use the [Chapter 3 URL subset](book/03-https.md):
+no credentials, ports, redirects, query strings or fragments. A hosted
+project must name its Git dependencies by HTTPS too. Relative source and
+editable project paths in a snapshot must stay inside that snapshot.
+An editable sibling outside the repository does not become a download.
 
 ## Build it yourself
 
@@ -98,8 +120,9 @@ substitute the current tag. A cache is not a backup.
 2. [Build from the same sources tomorrow](book/02-git.md) — move a tag,
    disconnect the repository and see why only an explicit update changes
    the answer.
+3. [Build a program you don’t have yet](book/03-https.md) — fetch over HTTPS, replay offline and run a local project.
 
-Each chapter includes a standalone walkthrough. See the [project guidance](GUIDANCE.md)
+Each completed chapter includes a standalone walkthrough. See the [project guidance](GUIDANCE.md)
 for longer-term plans.
 
 ## License

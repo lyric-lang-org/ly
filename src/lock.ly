@@ -1,3 +1,4 @@
+import common
 import json.common
 import json
 
@@ -30,8 +31,31 @@ func normalized_location(const path: [u8]) -> bool {
     if path == "." {
         return true
     }
-    var start = 0u64
-    var descending = false
+    return normalized_components(path, 0u64)
+}
+
+// Only a hosted owner can include a snapshot-relative project directory.
+// The first # ends the URL. Any later # belongs to the directory name.
+func valid_hosted_owner(const text: [u8]) -> bool {
+    var boundary = 0u64
+    while boundary < len(text) && text[boundary] != '#' {
+        boundary += 1u64
+    }
+    if boundary == len(text) {
+        return valid_git_locator(text)
+    }
+    var locator = copy text
+    locator.truncate(boundary)
+    return valid_git_locator(locator) && normalized_components(text, boundary + 1u64)
+}
+
+func normalized_components(const path: [u8], offset: u64) -> bool {
+    if offset >= len(path) {
+        return false
+    }
+    var start = offset
+    // Only local paths relative to the app may begin with parents.
+    var descending = offset != 0u64
     while start < len(path) {
         var end = start
         while end < len(path) && path[end] != '/' {
@@ -76,8 +100,20 @@ func decode_pins(const data: [u8], var at: u64, var pins: [Pin]) -> Status {
                     return Status.error(StatusCode.InvalidArgument, "NUL in lock field")
                 }
             }
+            let identity = len(fields) == 0u64 || len(fields) == 4u64
+            if len(fields) == 2u64 || (identity && hosted_origin(text)) {
+                let valid = if len(fields) == 0u64 {
+                    valid_hosted_owner(text)
+                } else {
+                    valid_git_locator(text)
+                }
+                if !valid {
+                    at = opening
+                    return Status.error(StatusCode.InvalidArgument, "invalid Git locator")
+                }
+            }
             // Owner and origin are canonical identities. Git is the request as written.
-            if (len(fields) == 0u64 || len(fields) == 4u64) && !normalized_location(text) {
+            if identity && !hosted_origin(text) && !normalized_location(text) {
                 at = opening
                 return Status.error(StatusCode.InvalidArgument, "expected normalized relative path for owner or origin")
             }
@@ -86,6 +122,9 @@ func decode_pins(const data: [u8], var at: u64, var pins: [Pin]) -> Status {
         }
         if len(fields) != 7u64 || !valid_commit(fields[5]) || !valid_commit(fields[6]) || len(fields[5]) != len(fields[6]) {
             return Status.error(StatusCode.InvalidArgument, "invalid selection or commit/tree ID")
+        }
+        if (hosted_origin(fields[2]) || hosted_origin(fields[4])) && fields[2] != fields[4] {
+            return Status.error(StatusCode.InvalidArgument, "HTTPS origin does not match request")
         }
         for ref prior in pins {
             if prior.owner == fields[0] && prior.name == fields[1] {
