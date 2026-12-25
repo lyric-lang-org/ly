@@ -15,6 +15,30 @@ own manifests. It does not run manifest hooks.
 - `ly update` deliberately reselects Git dependencies without compiling.
   If a dependency fails, the previous lock stays in place.
 
+## Run with the matched tools
+
+On Apple silicon macOS with Apple command line tools, extract a trusted
+`lyric-macos-arm64.tar.gz` into a fresh directory. Keep `ly`, `lyric`,
+`stdlib/` and the notices together. From a trusted local project containing
+`lyric.json`, substitute the extracted directory below:
+
+```bash
+(
+  unset LYRIC
+  export PATH="/absolute/path/to/extracted/lyric:$PATH"
+  ly run
+)
+```
+
+The shell finds `ly` on `PATH`. The manager follows symlinks to its real
+location and uses the compiler beside it, not one from `PATH` or the project.
+An absolute `LYRIC` overrides that choice; a relative or empty value is an
+error for `build` and `run`. `update` needs no compiler. Hosted dependencies
+may need network access on the first build.
+
+To **make** the archive from source, follow [Chapter 4](book/04-bundle.md#exercises).
+Only the packager needs the compiler and library checkouts.
+
 ## Bootstrap and check
 
 On macOS, use Git, a C compiler, Python 3 and a native Lyric compiler with
@@ -28,7 +52,7 @@ set `LYRIC` to your absolute compiler path. Choose a fresh output directory.
 
 ```bash
 export LYRIC=/absolute/path/to/lyric
-libs="$(cd ../lyric-libs && pwd)"
+libs="$(CDPATH= cd ../lyric-libs && pwd -P)"
 JSON="$libs/lyric-json/json"
 UTF8="$libs/lyric-utf8/utf8"
 bash build.sh "$LYRIC" "$JSON" "$UTF8" build
@@ -72,7 +96,8 @@ these documents in their respective directories as `lyric.json`:
 {"source":"utf8"}
 ```
 
-Put the application in `app/src/`. From `app/`, with `LYRIC` exported, run
+Put the application in `app/src/`. From `app/`, for the separate
+development build above, keep `LYRIC` exported and run
 `/absolute/path/to/build/ly build -o summary`. Choose an output path you
 intend the compiler to write. Run the executable separately.
 
@@ -121,6 +146,7 @@ An editable sibling outside the repository does not become a download.
    disconnect the repository and see why only an explicit update changes
    the answer.
 3. [Build a program you don’t have yet](book/03-https.md) — fetch over HTTPS, replay offline and run a local project.
+4. [Move the tools together](book/04-bundle.md) — package the matched tools and try them without `LYRIC`.
 
 Each completed chapter includes a standalone walkthrough. See the [project guidance](GUIDANCE.md)
 for longer-term plans.

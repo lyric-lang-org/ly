@@ -1,5 +1,7 @@
 #include "lyric_native.h"
 #include <errno.h>
+#include <limits.h>
+#include <mach-o/dyld.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -109,7 +111,33 @@ int32_t update_finished(void) {
     return 0;
 }
 
+// Follow the launcher symlink, not the project directory or a PATH lookup.
+static int sibling_compiler(char *path) {
+    uint32_t size = 0;
+    _NSGetExecutablePath(NULL, &size);
+    char *launcher = malloc(size);
+    if (!launcher) {
+        perror("ly: executable path");
+        return 0;
+    }
+    if (_NSGetExecutablePath(launcher, &size) != 0) {
+        free(launcher);
+        fputs("ly: cannot locate the running executable\n", stderr);
+        return 0;
+    }
+    char *resolved = realpath(launcher, path);
+    free(launcher);
+    if (!resolved) {
+        perror("ly: cannot resolve the running executable");
+        return 0;
+    }
+    // realpath returns an absolute path. The caller reserves extra suffix space.
+    strcpy(strrchr(path, '/') + 1, "lyric");
+    return 1;
+}
+
 int main(int argc, char **argv) {
+    char sibling[PATH_MAX + sizeof("lyric")];
     updating = argc == 2 && !strcmp(argv[1], "update");
     int running = argc == 2 && !strcmp(argv[1], "run");
     char program[sizeof(scratch) + sizeof("/program")];
@@ -117,10 +145,19 @@ int main(int argc, char **argv) {
         compiler = getenv("LYRIC");
         int building = argc >= 2 && !strcmp(argv[1], "build");
         int named = building && argc == 4 && !strcmp(argv[2], "-o") && argv[3][0];
-        if ((!running && !named && !(building && argc == 2)) || !compiler || compiler[0] != '/') {
-            fputs("usage: LYRIC=/absolute/path/to/lyric ly build [-o OUTPUT]\n"
-                  "       LYRIC=/absolute/path/to/lyric ly run\n       ly update\n", stderr);
+        if (!running && !named && !(building && argc == 2)) {
+            fputs("usage: ly build [-o OUTPUT]\n       ly run\n       ly update\n", stderr);
             return 2;
+        }
+        if (compiler && compiler[0] != '/') {
+            fputs("ly: set LYRIC to an absolute compiler path or unset it to use the bundled compiler\n", stderr);
+            return 2;
+        }
+        if (!compiler) {
+            if (!sibling_compiler(sibling)) {
+                return 1;
+            }
+            compiler = sibling;
         }
         output = named ? argv[3] : "a.out";
     }
