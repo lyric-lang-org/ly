@@ -1,30 +1,43 @@
 # ly — the Lyric package manager
 
-`ly build -o OUTPUT` builds a local Lyric application from `lyric.json` in
-the current directory. This development prototype uses local source trees,
-not pinned releases. It does not download dependencies or run manifest hooks.
+`ly` builds [Lyric](https://github.com/lyric-lang-org/lyric) programs from
+editable projects and tagged snapshots in trusted local Git repositories.
+It reads `lyric.json` in the current directory and follows dependencies
+through their own manifests. It does not fetch hosted repositories or run
+manifest hooks.
+
+- `ly build -o OUTPUT` builds a program. The first build with Git dependencies
+  records the selected commits and trees in `lyric.lock`. Later builds reuse
+  those decisions even if a tag moves.
+- `ly update` deliberately reselects Git dependencies without compiling.
+  If a dependency fails, the previous lock stays in place.
 
 ## Bootstrap and check
 
-Use an absolute `LYRIC` path to a compiler supporting `--bind FROM NAME TO`
-and `--emit-c --header-out FILE` with its adjacent `stdlib`. Set `JSON` and `UTF8` to the absolute
-source directories `lyric-json/json` and `lyric-utf8/utf8` respectively.
-This example assumes `ly` and `lyric-libs` are siblings. Adjust `libs` for
-other layouts; neither tool searches that directory. From `ly` on macOS,
-choose an output directory that does not exist:
+On macOS, use Git, a C compiler, Python 3 and a native Lyric compiler with
+`--bind FROM NAME TO` and `--emit-c --header-out FILE`. Keep its matching
+`stdlib/` beside it. No installed `ly` is needed.
 
-```sh
-export LYRIC
+Place the [JSON](https://github.com/lyric-lang-org/lyric-json) and
+[UTF-8](https://github.com/lyric-lang-org/lyric-utf8) repositories side by
+side under `lyric-libs`, next to this repository. From the `ly` root in Bash,
+set `LYRIC` to your absolute compiler path. Choose a fresh output directory.
+
+```bash
+export LYRIC=/absolute/path/to/lyric
 libs="$(cd ../lyric-libs && pwd)"
 JSON="$libs/lyric-json/json"
 UTF8="$libs/lyric-utf8/utf8"
 bash build.sh "$LYRIC" "$JSON" "$UTF8" build
-python3 -B graders/run.py "$LYRIC" "$JSON" "$UTF8"
-python3 -B graders/build.py "$PWD/build/ly" "$LYRIC" "$JSON" "$UTF8"
+LY="$PWD/build/ly"
+python3 -B graders/run.py "$LYRIC" "$JSON" "$UTF8" "$PWD/src"
+python3 -B graders/build.py "$LY" "$LYRIC" "$JSON" "$UTF8"
+python3 -B graders/lock.py "$LY"
+python3 -B graders/revisions.py "$LY" "$LYRIC"
+python3 -B graders/identity.py "$LY" "$LYRIC"
+python3 -B graders/replay.py "$LY" "$LYRIC"
+python3 -B graders/transitive.py "$LY" "$LYRIC" "$JSON" "$UTF8"
 ```
-
-The bootstrap uses a C compiler, not an installed `ly`. The second grader
-creates temporary manifests, builds the JSON summary example, and runs it.
 
 ## Local manifests
 
@@ -60,6 +73,35 @@ If the app also uses UTF-8 directly, add `"unicode":
 root without changing its declared package. Two different projects may not
 claim the same source root.
 
-`ly` refuses an application `lyric.lock` rather than ignoring it. Reproducible
-selection, distribution, `run` and `test` are not implemented. See the
-[project guidance](GUIDANCE.md) for the longer-term design.
+## Pin a local Git dependency
+
+For a sibling Git repository named `reader` with a `v1` tag and a project
+manifest at that revision, use this application manifest:
+
+```json
+{"source":"src","dependencies":{"ruler":{"git":"../reader","tag":"v1"}}}
+```
+
+The tag selects committed bytes, not uncommitted edits. To use the working
+copy instead, specify `"ruler":"../reader"` and run `ly update` to refresh
+an existing lock. Editable dependencies are not pinned.
+
+Keep `lyric.lock` with your application. The cache under `$HOME/.ly/objects.git`
+can supply locked snapshots offline. If a commit is missing, `ly` tries to
+recover that exact commit from the recorded local repository. It won't
+substitute the current tag. A cache is not a backup.
+
+## Build it yourself
+
+1. [Build a program from local projects](book/01-local-build.md) — discover
+   each project once and bind every incoming dependency.
+2. [Build from the same sources tomorrow](book/02-git.md) — move a tag,
+   disconnect the repository and see why only an explicit update changes
+   the answer.
+
+Each chapter includes a standalone walkthrough. See the [project guidance](GUIDANCE.md)
+for longer-term plans.
+
+## License
+
+[Apache License, Version 2.0](LICENSE).
