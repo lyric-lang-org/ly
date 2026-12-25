@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     good = b'{"source":"src","dependencies":{"json":"../a"}}\n'
     for prefix in (b'', b' ' * 4093):
-        check(prefix + good, b'OK src 1\njson ../a')
+        check(prefix + good, b'OK src 1\nlocal 4:json 4:../a')
     check(b'{"dependencies":{},"source":"app"}', b'OK app 0')
     check(b'{"source":"lib"}', b'OK lib 0')
 
@@ -51,6 +51,26 @@ with tempfile.TemporaryDirectory() as tmp:
     reject(br'{"source":"src","dependencies":{"json":"../a","j\u0073on":"../b"}}' + b'\n',
            br'"j\u0073on"', 'duplicate dependency')
     reject(b'{"source":', len(b'{"source":'), 'expected "')
+    check(b'{"source":"src","dependencies":{"editable":"../reader","pinned": {"tag":"v1","git":"../reader"}}}',
+          b'OK src 2\nlocal 8:editable 9:../reader\ngit 6:pinned 9:../reader 2:v1')
+    check(b'{"source":"src","dependencies":{"pinned":"git ../reader v1"}}',
+          b'OK src 1\nlocal 6:pinned 16:git ../reader v1')
+    def request(fields):
+        return b'{"source":"src","dependencies":{"reader":' + fields + b'}}'
+
+    check(request(br'{"git":"../my repo","tag":"v\u0031"}'),
+          b'OK src 1\ngit 6:reader 10:../my repo 2:v1')
+    for incomplete in (b'{}', b'{"git":"r"}', b'{"tag":"v1"}'):
+        reject(request(incomplete), b'"reader"', 'expected git and tag')
+    for extra in (br'"g\u0069t"', br'"t\u0061g"', b'"script"'):
+        reject(request(b'{"git":"r","tag":"v1",' + extra + b':"x"}'),
+               extra, 'duplicate or unknown git key')
+    for empty in (b'""', br'"a\u0000b"'):
+        reject(request(b'{"git":' + empty + b',"tag":"v1"}'),
+               b'"git"', 'invalid git repository')
+        reject(request(b'{"git":"r","tag":' + empty + b'}'),
+               b'"tag"', 'invalid git tag')
+    reject(request(b'{"git":"r","tag":false}'), b'false', 'expected "')
     print('PASS manifest')
 
     # A cwd-relative lookup would find the decoy lib, not work/lib.

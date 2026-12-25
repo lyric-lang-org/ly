@@ -1,20 +1,218 @@
 import common
 alias std.relations as relations
 
+extern "C" func fetch_local(repo: [u8], reference: [u8], out: ref [u8], oid: ref [u8]) -> u64
+extern "C" func ensure_commit(origin: [u8], oid: [u8]) -> i32
+extern "C" func checkout_local(directory: [u8], oid: [u8], tree: ref [u8]) -> i32
+
 // One build owns the canonical projects. Only newly admitted projects queue.
+// A local alias belongs to an importer, not to a tag selection.
+struct Selection {
+    repository: [u8]
+    tag: [u8]
+    commit: [u8]
+    tree: [u8]
+    route: [u8]
+    directory: [u8]
+}
+
+// Both paths have already been canonicalized. Compare only complete components.
+func lock_path(const app: [u8], const target: [u8]) -> [u8] {
+    if app == target { return "." }
+    var start = 1u64
+    var i = 1u64
+    while i <= len(app) && i <= len(target) {
+        let a = if i == len(app) { '/' } else { app[i] }
+        let b = if i == len(target) { '/' } else { target[i] }
+        if a != b { return relative_tail(app, target, start) }
+        if a == '/' { start = i + 1u64 }
+        i += 1u64
+    }
+    return relative_tail(app, target, start)
+}
+
+func relative_tail(const app: [u8], const target: [u8], start: u64) -> [u8] {
+    var result: [u8] = []
+    var i = start
+    while i < len(app) {
+        if i == start || app[i - 1u64] == '/' {
+            if len(result) != 0u64 { result.push('/') }
+            result.push('.')
+            result.push('.')
+        }
+        i += 1u64
+    }
+    i = start
+    if len(result) != 0u64 && i < len(target) { result.push('/') }
+    while i < len(target) {
+        result.push(target[i])
+        i += 1u64
+    }
+    return result
+}
+
 class Build {
-    func Build(self) {}
+    selections: [Selection]
+    func Build(self) {
+        self.selections = []
+        self.pins = []
+        self.locked = false
+        self.replacing = false
+    }
+
+    ffi func resolve_git(self, const app: [u8], owner: Project, const name: [u8], git: [u8], tag: [u8], const route: [u8], var origin: [u8]) -> Result<[u8]> {
+        let key = owner.identity
+        var expected_tree: [u8] = []
+        var location: [u8] = []
+        var commit: [u8] = []
+        if self.locked {
+            for ref pin in self.pins {
+                if pin.owner == key && pin.name == name && pin.git == git && pin.tag == tag {
+                    pin.used = true
+                    location = copy pin.origin
+                    commit = copy pin.commit
+                    expected_tree = copy pin.tree
+                }
+            }
+            if len(commit) == 0u64 {
+                return Result<[u8]>.Err(Status.error(StatusCode.FailedPrecondition, f"lyric.lock does not match {route} at {tag}"))
+            }
+        } else {
+            location = owner.repository_path(app, git)?
+        }
+        var tree: [u8] = []
+        let snapshot = self.select_tag(location, tag, route, commit, tree)?
+        if self.locked && tree != expected_tree {
+            let message = f"{route}: lyric.lock expects tree {expected_tree}, but commit {commit} has tree {tree}"
+            return Result<[u8]>.Err(Status.error(StatusCode.DataLoss, message))
+        }
+        origin = if self.locked { copy location } else { lock_path(app, location) }
+        if !self.locked {
+            self.pins.push(Pin(copy key, copy name, git, tag, copy origin, commit, tree))
+        }
+        return Result<[u8]>.Ok(copy snapshot)
+    }
+
+    ffi func select_tag(self, location: [u8], const tag: [u8], const route: [u8], var commit: [u8], var tree: [u8]) -> Result<[u8]> {
+        for ref selected in self.selections {
+            if selected.repository == location && selected.tag == tag && !self.locked {
+                commit = copy selected.commit
+                tree = copy selected.tree
+                return Result<[u8]>.Ok(copy selected.directory)
+            }
+        }
+        var snapshot: [u8] = []
+        snapshot.resize(256u64)
+        var count = 0u64
+        if self.locked {
+            count = replay_directory(ref snapshot)
+        } else {
+            var native_path = copy location
+            native_path.push(0u8)
+            var reference = f"refs/tags/{tag}"
+            reference.push(0u8)
+            commit.resize(66u64)
+            count = fetch_local(native_path, reference, ref snapshot, ref commit)
+            var end_index = 0u64
+            while end_index < len(commit) && commit[end_index] != 0u8 { end_index += 1u64 }
+            commit.truncate(end_index)
+        }
+        if count == 0u64 || !valid_commit(commit) {
+            return Result<[u8]>.Err(Status.error(StatusCode.Unavailable, f"cannot prepare {location} at tag {tag}"))
+        }
+        snapshot.truncate(count)
+        let size = len(commit)
+        var shared = false
+        for ref previous in self.selections {
+            if previous.repository == location {
+                if previous.commit != commit {
+                    let first = f"{previous.route}: tag {previous.tag} -> {previous.commit}"
+                    let second = f"{route}: tag {tag} -> {commit}"
+                    let message = f"conflicting revisions for {location}\n  {first}\n  {second}\nChoose tags that select one commit."
+                    return Result<[u8]>.Err(Status.error(StatusCode.FailedPrecondition, message))
+                }
+                snapshot = copy previous.directory
+                tree = copy previous.tree
+                shared = true
+            }
+        }
+        if !shared {
+            snapshot.push(0u8)
+            commit.push(0u8)
+            if self.locked {
+                var origin = copy location
+                origin.push(0u8)
+                if ensure_commit(origin, commit) == 0i32 {
+                    commit.truncate(size)
+                    let missing = f"{route}: cannot recover locked commit {commit} from {location}. Restore access to that revision."
+                    return Result<[u8]>.Err(Status.error(StatusCode.Unavailable, missing))
+                }
+            }
+            tree.resize(size + 1u64)
+            let ok = checkout_local(snapshot, commit, ref tree)
+            tree.truncate(size)
+            if ok == 0 {
+                return Result<[u8]>.Err(Status.error(StatusCode.Unavailable, f"cannot check out {location} at {tag}"))
+            }
+            snapshot.truncate(count)
+            commit.truncate(size)
+        }
+        self.selections.push(Selection(copy location, copy tag, copy commit, copy tree, copy route, copy snapshot))
+        return Result<[u8]>.Ok(replace(snapshot, []))
+    }
 }
 relation relations.HashIndex<Build:projects, Project:build, [u8]> owns
 relation relations.TailLinked<Build:pending, Project:queue> refs
 
 class Project {
+    // Physical key for this run, stable owner for the lock, and the physical
+    // snapshot boundary. Editable projects have no extraction.
     directory: [u8]
+    identity: [u8]
+    extraction: [u8]
+
+    ffi func repository_path(self, const app: [u8], const request: [u8]) -> Result<[u8]> {
+        if len(self.extraction) == 0u64 || request[0] == '/' {
+            return resolve_directory(self.directory, request)
+        }
+        // A committed helper need not exist in the working copy. Remove only
+        // ascents through known snapshot directories, never a host symlink.
+        var base = f"{app}/{self.identity}"
+        var depth = len(self.directory)
+        var start = 0u64
+        while depth > len(self.extraction) && start < len(request) {
+            var end = start
+            while end < len(request) && request[end] != '/' {
+                end += 1u64
+            }
+            let width = end - start
+            if width == 2u64 && request[start] == '.' && request[start + 1u64] == '.' {
+                while self.directory[depth - 1u64] != '/' {
+                    depth -= 1u64
+                }
+                depth -= 1u64
+                var cut = len(base)
+                while base[cut - 1u64] != '/' {
+                    cut -= 1u64
+                }
+                base.truncate(cut - 1u64)
+            } else if width != 0u64 && !(width == 1u64 && request[start] == '.') {
+                return resolve_directory(base, relative_tail("", request, start))
+            }
+            start = end + 1u64
+        }
+        return resolve_directory(base, relative_tail("", request, start))
+    }
     source: [u8]
     requirements: [Requirement]
+    // FIFO admission keeps the first shortest route, even in a cycle.
+    route: [u8]
 
     // Caller checked uniqueness. Publish before following any outgoing path.
-    func Project(self, owner: Build, path: [u8], root: [u8], document: Manifest) {
+    func Project(self, owner: Build, path: [u8], root: [u8], document: Manifest, const route: [u8], const identity: [u8], const extraction: [u8]) {
+        self.identity = copy identity
+        self.extraction = copy extraction
+        self.route = copy route
         self.directory = copy path
         self.source = replace(root, [])
         self.requirements = replace(document.dependencies, [])
@@ -27,7 +225,7 @@ class Project {
 }
 
 class Build {
-    ffi func admit(self, path: [u8]) -> Result<[u8]> {
+    ffi func admit(self, path: [u8], const route: [u8], const identity: [u8], const extraction: [u8]) -> Result<[u8]> {
         let known = self.projects.get(path)
         if known != null {
             return Result<[u8]>.Ok(copy known!.source)
@@ -46,28 +244,62 @@ class Build {
         var cursor = self.projects.get_first()
         while cursor != null {
             let previous = cursor!
+            if previous.identity == identity {
+                let message = f"{identity}: competing project copies (editable or pinned) via {previous.route} and {route}"
+                return Result<[u8]>.Err(Status.error(StatusCode.AlreadyExists, message))
+            }
             if previous.source == root {
                 let message = f"{root}: source claimed by {previous.directory} and {path}"
                 return Result<[u8]>.Err(Status.error(StatusCode.AlreadyExists, message))
             }
             cursor = previous.build.get_next()
         }
-        let project = Project(self, path, root, document)
+        let project = Project(self, path, root, document, route, identity, extraction)
         return Result<[u8]>.Ok(copy project.source)
     }
 
     // Call once on a fresh Build. Even a failed traversal can dequeue work.
     // The returned argv entries survive destruction of the Build and its projects.
     ffi func arguments(self) -> Result<[[u8]]> {
+        self.load_pins()?
         let directory = resolve_directory(".", ".")?
-        var source = self.admit(directory)?
+        var source = self.admit(directory, "app", ".", "")?
         var args = [replace(source, [])]
         while self.pending.first != null {
             let owner = self.pending.first!
             self.pending.remove(owner)
             for ref request in owner.requirements {
-                let path = resolve_directory(owner.directory, request.path)?
-                var target = self.admit(path)?
+                let route = f"{owner.route} -> {request.name}"
+                var identity: [u8] = []
+                var extraction: [u8] = []
+                var path: [u8] = []
+                match request.origin {
+                    Local(relative) => {
+                        path = resolve_directory(owner.directory, relative)?
+                        if len(owner.extraction) == 0u64 {
+                            identity = lock_path(directory, path)
+                        } else {
+                            extraction = copy owner.extraction
+                            let suffix = lock_path(extraction, path)
+                            if suffix == ".." || (len(suffix) >= 3u64 && suffix[0] == '.' && suffix[1] == '.' && suffix[2] == '/') {
+                                return Result<[[u8]]>.Err(Status.error(StatusCode.InvalidArgument, f"{route}: local path leaves snapshot"))
+                            }
+                            let parent = lock_path(extraction, owner.directory)
+                            identity = copy owner.identity
+                            if parent != "." {
+                                identity.truncate(len(identity) - len(parent) - 1u64)
+                            }
+                            if suffix != "." {
+                                identity = f"{identity}/{suffix}"
+                            }
+                        }
+                    }
+                    Git(repository, tag) => {
+                        path = self.resolve_git(directory, owner, request.name, repository, tag, route, identity)?
+                        extraction = copy path
+                    }
+                }
+                var target = self.admit(path, route, identity, extraction)?
                 // Bind from the importing source tree, not its manifest directory.
                 args.push("--bind")
                 args.push(copy owner.source)
@@ -75,6 +307,7 @@ class Build {
                 args.push(replace(target, []))
             }
         }
+        self.finish_pins()?
         return Result<[[u8]]>.Ok(replace(args, []))
     }
 }

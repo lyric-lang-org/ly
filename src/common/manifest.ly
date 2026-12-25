@@ -1,7 +1,12 @@
-// A requirement names a local project, not a pinned release.
+// Values record requests. A tag is not a resolved commit.
+enum DependencySource {
+    Local(path: [u8])
+    Git(repository: [u8], tag: [u8])
+}
+
 struct Requirement {
     name: [u8]
-    path: [u8]
+    origin: DependencySource
 }
 
 struct Manifest {

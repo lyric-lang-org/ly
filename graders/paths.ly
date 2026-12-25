@@ -6,8 +6,13 @@ ffi func run() -> Status {
     let app = resolve_directory(".", "../work/app")?
     var at = 0u64
     let document = load_manifest(f"{app}/lyric.json", at)?
-    let target = resolve_directory(app, document.dependencies[0].path)?
-    println(target)
+    match document.dependencies[0].origin {
+        Local(path) => {
+            let target = resolve_directory(app, path)?
+            println(target)
+        }
+        Git(repository, tag) => { println("Git request") }
+    }
     return Status.ok()
 }
 

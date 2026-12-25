@@ -6,12 +6,32 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <sys/wait.h>
+#include <spawn.h>
+extern char **environ;
 
+#include <removefile.h>
 extern int lyric_entry(void);
+
+// Build dies before compilation. Its source files belong to the process instead.
+static char scratch[] = "/private/tmp/ly-build.XXXXXXXX";
+static int owns_scratch;
+const char *build_directory(void) {
+    if (!owns_scratch) {
+        if (!mkdtemp(scratch)) {
+            return NULL;
+        }
+        owns_scratch = 1;
+    }
+    return scratch;
+}
 static const char *compiler;
 static char *output;
 
-// The packed strings are borrowed only until exec or failure. No shell.
+// Planning failures never start a compiler. Preserve that failure by default.
+static int build_status = 1;
+
+// Wait for the compiler so its input files can be reclaimed after this call.
 int32_t project_compile(const uint8_t *bytes, uint64_t size) {
     if (!size || bytes[size - 1]) return -1;
     size_t count = 0;
@@ -30,30 +50,151 @@ int32_t project_compile(const uint8_t *bytes, uint64_t size) {
     }
     args[n++] = "-o";
     args[n] = output;
-    execv(compiler, args);
-    perror(compiler);
+    pid_t child;
+    int error = posix_spawn(&child, compiler, NULL, NULL, args, environ);
     free(args);
-    return -1;
+    if (error) {
+        errno = error;
+        perror(compiler);
+        return -1;
+    }
+    int status;
+    while (waitpid(child, &status, 0) < 0) {
+        if (errno != EINTR) {
+            perror("ly: wait for compiler");
+            return -1;
+        }
+    }
+    if (WIFEXITED(status)) {
+        build_status = WEXITSTATUS(status);
+    } else if (WIFSIGNALED(status)) {
+        build_status = 128 + WTERMSIG(status);
+    }
+    return build_status;
+}
+
+#include <fcntl.h>
+// Missing is distinct from every error. The caller owns a returned descriptor.
+int open_lock(void) {
+    int fd = open("lyric.lock", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        return errno == ENOENT ? -2 : -1;
+    }
+    struct stat info;
+    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size == 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+#include <sys/file.h>
+#include <fcntl.h>
+static int updating;
+
+int32_t update_requested(void) { return updating; }
+
+int32_t update_finished(void) {
+    build_status = 0;
+    return 0;
 }
 
 int main(int argc, char **argv) {
-    compiler = getenv("LYRIC");
-    if (argc != 4 || strcmp(argv[1], "build") || strcmp(argv[2], "-o") ||
-        !argv[3][0] || !compiler || compiler[0] != '/') {
-        fputs("usage: LYRIC=/absolute/path/to/lyric ly build -o OUTPUT\n", stderr);
-        return 2;
+    updating = argc == 2 && !strcmp(argv[1], "update");
+    if (!updating) {
+        compiler = getenv("LYRIC");
+        if (argc != 4 || strcmp(argv[1], "build") || strcmp(argv[2], "-o") ||
+            !argv[3][0] || !compiler || compiler[0] != '/') {
+            fputs("usage: LYRIC=/absolute/path/to/lyric ly build -o OUTPUT\n       ly update\n", stderr);
+            return 2;
+        }
+        output = argv[3];
     }
-    struct stat info;
-    if (!lstat("lyric.lock", &info) || errno != ENOENT) {
-        fputs("ly: local build requires absence of lyric.lock\n", stderr);
+    // Replacing the lockfile changes its inode. Coordinate on its parent instead.
+    int guard = open(".", O_RDONLY | O_CLOEXEC);
+    if (guard < 0 || flock(guard, (updating ? LOCK_EX : LOCK_SH) | LOCK_NB) != 0) {
+        perror("ly: cannot lock project directory");
+        if (guard >= 0) close(guard);
         return 1;
     }
-    output = argv[3];
     lyric_entry();
-    // Success replaces this process; reaching here always means failure.
-    return 1;
+    close(guard);
+    if (owns_scratch && removefile(scratch, NULL, REMOVEFILE_RECURSIVE) != 0) {
+        perror("ly: cannot remove temporary build directory");
+        if (build_status == 0) {
+            return 1;
+        }
+    }
+    return build_status;
 }
 
 int32_t project_error(const uint8_t *message, uint64_t size) {
     return fwrite(message, 1, size, stderr) == size ? 0 : -1;
+}
+
+// Scratch bounded reader: zero means absent, negative means unusable.
+int64_t read_lock(uint8_t *out, uint64_t capacity) {
+    int fd = open_lock();
+    if (fd < 0) {
+        return fd == -2 ? 0 : -1;
+    }
+    int64_t result = -1;
+    size_t used = 0;
+    while (used < capacity) {
+        ssize_t n = read(fd, out + used, capacity - used);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (n == 0) {
+            if (used) result = (int64_t)used;
+            break;
+        }
+        used += (size_t)n;
+    }
+    if (used == capacity && used > 0) {
+        uint8_t extra;
+        ssize_t n;
+        do {
+            n = read(fd, &extra, 1);
+        } while (n < 0 && errno == EINTR);
+        if (n == 0) {
+            result = (int64_t)used;
+        }
+    }
+    if (close(fd) != 0) return -1;
+    return result;
+}
+
+uint64_t replay_directory(uint8_t *out, uint64_t capacity) {
+    const char *root = build_directory();
+    if (!root) return 0;
+    char dir[96];
+    int n = snprintf(dir, sizeof(dir), "%s/source.XXXXXXXX", root);
+    if (n <= 0 || (size_t)n >= sizeof(dir) || (uint64_t)n > capacity) return 0;
+    if (!mkdtemp(dir)) return 0;
+    memcpy(out, dir, n);
+    return n;
+}
+
+// Stage on the application's filesystem. link refuses an existing lock.
+int32_t publish_lock(const uint8_t *data, uint64_t size) {
+    char tmp[] = ".lyric.lock.XXXXXX";
+    int fd = mkstemp(tmp);
+    if (fd < 0) return 0;
+    size_t offset = 0;
+    while (offset < size) {
+        ssize_t n = write(fd, data + offset, size - offset);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        offset += n;
+    }
+    int ready = offset == size && fsync(fd) == 0;
+    if (close(fd) != 0) ready = 0;
+    if (ready && updating && rename(tmp, "lyric.lock") == 0) {
+        return 1;
+    }
+    int published = ready && !updating && link(tmp, "lyric.lock") == 0;
+    unlink(tmp);
+    return published;
 }

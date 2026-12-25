@@ -11,6 +11,50 @@ func usable(const text: [u8]) -> bool {
     return len(text) != 0u64
 }
 
+// A request names a source, not the commit a build will select.
+func read_origin(const input: [u8], var at: u64, start: u64) -> Result<DependencySource> {
+    json.spaces(input, at)
+    if at == len(input) || input[at] != '{' {
+        let path = json.string_value(input, at)?
+        if !usable(path) {
+            at = start
+            return Result<DependencySource>.Err(Status.error(StatusCode.InvalidArgument, "invalid dependency"))
+        }
+        return Result<DependencySource>.Ok(DependencySource.Local(copy path))
+    }
+    var repository: [u8] = []
+    var tag: [u8] = []
+    var more = json.begin_object(input, at)?
+    while more {
+        json.spaces(input, at)
+        let key_start = at
+        let key = json.member_name(input, at)?
+        if key == "git" && len(repository) == 0u64 {
+            repository = json.string_value(input, at)?
+            if !usable(repository) {
+                at = key_start
+                return Result<DependencySource>.Err(Status.error(StatusCode.InvalidArgument, "invalid git repository"))
+            }
+        } else if key == "tag" && len(tag) == 0u64 {
+            tag = json.string_value(input, at)?
+            if !usable(tag) {
+                at = key_start
+                return Result<DependencySource>.Err(Status.error(StatusCode.InvalidArgument, "invalid git tag"))
+            }
+        } else {
+            at = key_start
+            return Result<DependencySource>.Err(Status.error(StatusCode.InvalidArgument, "duplicate or unknown git key"))
+        }
+        more = json.next_member(input, at)?
+    }
+    if len(repository) == 0u64 || len(tag) == 0u64 {
+        at = start
+        return Result<DependencySource>.Err(Status.error(StatusCode.InvalidArgument, "expected git and tag"))
+    }
+    let origin = DependencySource.Git(replace(repository, []), replace(tag, []))
+    return Result<DependencySource>.Ok(copy origin)
+}
+
 func parse_manifest(const input: [u8], var at: u64) -> Result<Manifest> {
     var draft = Manifest()
     var seen_dependencies = false
@@ -37,12 +81,12 @@ func parse_manifest(const input: [u8], var at: u64) -> Result<Manifest> {
                         return Result<Manifest>.Err(Status.error(StatusCode.InvalidArgument, "duplicate dependency"))
                     }
                 }
-                let path = json.string_value(input, at)?
-                if !usable(name) || !usable(path) {
+                let origin = read_origin(input, at, start)?
+                if !usable(name) {
                     at = start
                     return Result<Manifest>.Err(Status.error(StatusCode.InvalidArgument, "invalid dependency"))
                 }
-                draft.dependencies.push(Requirement(copy name, copy path))
+                draft.dependencies.push(Requirement(copy name, copy origin))
                 another = json.next_member(input, at)?
             }
         } else {

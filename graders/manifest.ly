@@ -7,7 +7,10 @@ func observe(result: Result<Manifest>, offset: u64) {
         Ok(document) => {
             println(f"OK {document.source} {len(document.dependencies)}")
             for ref request in document.dependencies {
-                println(f"{request.name} {request.path}")
+                match request.origin {
+                    Local(path) => { println(f"local {len(request.name)}:{request.name} {len(path)}:{path}") }
+                    Git(repository, tag) => { println(f"git {len(request.name)}:{request.name} {len(repository)}:{repository} {len(tag)}:{tag}") }
+                }
             }
         }
         Err(problem) => { println(f"ERR {offset} {problem.message()}") }

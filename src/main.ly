@@ -5,12 +5,19 @@ import manifest
 extern "C" func project_compile(arguments: [u8]) -> i32
 extern "C" func project_error(message: [u8]) -> i32
 
+extern "C" func update_requested() -> i32
+extern "C" func update_finished() -> i32
+
 ffi func main() {
     let build = Build()
     let plan = build.arguments()
     build.destroy()
     match plan {
         Ok(args) => {
+            if update_requested() != 0i32 {
+                let _ = update_finished()
+                return
+            }
             // All input strings exclude zero. Preserve arbitrary other bytes,
             // including whitespace and shell punctuation, within each argument.
             var packed: [u8] = []
