@@ -5,6 +5,11 @@ editable projects and tagged Git snapshots, local or over HTTPS. It reads
 `lyric.json` in the current directory and follows dependencies through their
 own manifests. It does not run manifest hooks.
 
+**Review native code before building.** Every declared project can contribute
+C files, including transitive dependencies and projects you never import.
+Lyric's memory checks do not protect you inside C. Native initializers can
+run when the program starts. A lock pins Git content, not its safety.
+
 - `ly build` writes `a.out` in the current directory. Use `ly build -o OUTPUT`
   to choose another path. The first build with Git dependencies
   records the selected commits and trees in `lyric.lock`. Later builds reuse
@@ -74,6 +79,27 @@ python3 -B graders/https.py "$LY" "$LYRIC"
 python3 -B graders/snapshot.py "$LY"
 python3 -B graders/loopback.py "$LY" "$LYRIC"
 python3 -B graders/cli.py "$LY" "$LYRIC"
+```
+
+## Native sources
+
+With a Chapter 5 manager, a library can supply its own C implementation:
+
+```json
+{"source":"net","c_sources":["native/socket.c","native/wait.c"]}
+```
+
+The optional array lists regular `.c` files relative to that `lyric.json`,
+not to `net/`. Use one spelling per file, without empty, `.` or `..` path
+components or symlinks. `ly` passes the files in list order once per project,
+even when two parents share it. Consumers declare only the dependency.
+
+Use a compiler that accepts repeated `--c-source PATH` pairs. Building `ly`
+alone does not test that option. Run the retained native check with the newly
+built tools from above:
+
+```bash
+python3 -B graders/native.py "$LY" "$LYRIC"
 ```
 
 ## Local manifests
@@ -147,6 +173,7 @@ An editable sibling outside the repository does not become a download.
    the answer.
 3. [Build a program you don’t have yet](book/03-https.md) — fetch over HTTPS, replay offline and run a local project.
 4. [Move the tools together](book/04-bundle.md) — package the matched tools and try them without `LYRIC`.
+5. [Who brings the C files?](book/05-native.md) — build a networking client with library-supplied native code.
 
 Each completed chapter includes a standalone walkthrough. See the [project guidance](GUIDANCE.md)
 for longer-term plans.

@@ -23,3 +23,11 @@ ffi func resolve_directory(const base: [u8], const path: [u8]) -> Result<[u8]> {
     } while true
     return Result<[u8]>.Err(Status.error(StatusCode.Internal, "unreachable"))
 }
+
+extern "C" func project_regular_file(path: [u8], start: u64) -> i32
+
+ffi func regular_c_source(const base: [u8], const path: [u8]) -> bool {
+    var full = f"{base}/{path}"
+    full.push(0u8)
+    return project_regular_file(full, len(base) + 1u64) == 1
+}

@@ -12,6 +12,8 @@ struct Requirement {
 struct Manifest {
     source: [u8] = []
     dependencies: [Requirement] = []
+    // Ordered, decoded names relative to this manifest, not its Lyric source.
+    c_sources: [[u8]] = []
 }
 
 // Read one complete document, leaving at at the error site on failure.

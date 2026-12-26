@@ -211,6 +211,7 @@ class Project {
     }
     source: [u8]
     requirements: [Requirement]
+    c_sources: [[u8]]
     // FIFO admission keeps the first shortest route, even in a cycle.
     route: [u8]
 
@@ -222,6 +223,7 @@ class Project {
         self.directory = copy path
         self.source = replace(root, [])
         self.requirements = replace(document.dependencies, [])
+        self.c_sources = replace(document.c_sources, [])
         let inserted = owner.projects.try_insert(self, path)
         assert(inserted)
         owner.pending.append(self)
@@ -320,6 +322,16 @@ class Build {
         while self.pending.first != null {
             let owner = self.pending.first!
             self.pending.remove(owner)
+            // Compile once per declared project, not once per incoming edge.
+            // Each argument owns its bytes after the planner is destroyed.
+            for ref name in owner.c_sources {
+                if !regular_c_source(owner.directory, name) {
+                    let message = f"{owner.route}: expected regular C source without symlinks: {owner.directory}/{name}"
+                    return Result<[[u8]]>.Err(Status.error(StatusCode.InvalidArgument, message))
+                }
+                args.push("--c-source")
+                args.push(f"{owner.directory}/{name}")
+            }
             for ref request in owner.requirements {
                 let route = f"{owner.route} -> {request.name}"
                 var identity: [u8] = []

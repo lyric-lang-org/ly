@@ -216,7 +216,10 @@ never misrepresent the port as an upstream release.
   stewardship, ownership and licensing. Record reasons, failed approaches and
   evidence, not private transcripts. Review inferred credit and retain corrections.
   A repository move or a rewrite should not erase the history of an invention.
-- Chapter 5: discover libraries and recommendations. Try publishing UTF-8 and
+- Chapter 5: each declared project can supply explicit project-relative C
+  sources once. Review the entire graph, including unimported projects:
+  C is outside Lyric's memory safety guarantees. Keep build hooks out.
+- Later: discover libraries and recommendations. Try publishing UTF-8 and
   JSON first, then adding JSON alone to a new application. Chapter boundaries
   and command spellings are provisional.
 

@@ -74,6 +74,11 @@ root in Bash, use the README prerequisites, a built sibling `../lyric`
 The Python graders are independent of the C, Lyric and Bash implementation.
 Both new checks are retained. No public network is needed for the exercises.
 
+When preparing a restricted compiler checkout, include the public
+`graders/distribution/attribution.py` alongside the packaging script and
+notice files. The archive grader runs this checker; a missing checker is a
+setup failure, not evidence of missing notices.
+
 **Confined execution.** If `/private/tmp` is off limits, ask for the
 [Chapter 2 harness](02-git.md) before starting. Use a writable absolute
 workspace path for the exercise below and for both run and extraction
@@ -83,7 +88,10 @@ directory basename for the fetch ref, not a fixed offset into the path.
 
 Clang needs writable scratch space too. Exporting `TMPDIR` in the outer
 shell isn't enough: the bundle and CLI checks build fresh environments.
-Have the harness pass just the additional `TMPDIR` there. Keep compiler
+In the disposable harness, supply a writable workspace `TMPDIR` at manager
+startup if it is missing. A clean `update` can need scratch space for Git
+checkout before any compiler starts, so setting it only for Clang misses
+that path. Keep compiler
 selection, transport restrictions and assertions intact. The loopback
 check also needs a local listener; report a denied bind as blocked, not
 as a pass.

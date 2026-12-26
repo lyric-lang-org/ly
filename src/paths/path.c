@@ -24,3 +24,31 @@ uint64_t project_directory(const uint8_t *path, uint64_t size, uint8_t *out, uin
     free(actual);
     return length;
 }
+
+// The caller supplies a canonical base and the offset of the first relative
+// component. Check each prefix without following links. This validates a
+// stable workspace, not a sandbox against concurrent file replacement.
+int32_t project_regular_file(const uint8_t *path, uint64_t size, uint64_t start) {
+    if (start >= size || path[size - 1] != 0 || memchr(path, 0, size - 1)) {
+        return 0;
+    }
+    char *name = malloc(size);
+    if (!name) {
+        return 0;
+    }
+    memcpy(name, path, size);
+    struct stat info;
+    for (uint64_t i = start; i < size; ++i) {
+        if (name[i] == '/') {
+            name[i] = 0;
+            if (lstat(name, &info) != 0 || !S_ISDIR(info.st_mode)) {
+                free(name);
+                return 0;
+            }
+            name[i] = '/';
+        }
+    }
+    int regular = lstat(name, &info) == 0 && S_ISREG(info.st_mode);
+    free(name);
+    return regular;
+}

@@ -59,9 +59,35 @@ func read_origin(const input: [u8], var at: u64, start: u64) -> Result<Dependenc
     return Result<DependencySource>.Ok(copy origin)
 }
 
+// Reject escapes before filesystem lookup. Require one spelling per path:
+// nonempty components, no dot components, and a literal .c suffix.
+func valid_c_source(const path: [u8]) -> bool {
+    let size = len(path)
+    if !usable(path) || size < 3u64 || path[size - 2u64] != '.' || path[size - 1u64] != 'c' {
+        return false
+    }
+    var start = 0u64
+    var i = 0u64
+    while i < size {
+        if path[i] == '/' {
+            let width = i - start
+            if width == 0u64 || (width == 1u64 && path[start] == '.') {
+                return false
+            }
+            if width == 2u64 && path[start] == '.' && path[start + 1u64] == '.' {
+                return false
+            }
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    return size - start > 2u64
+}
+
 func parse_manifest(const input: [u8], var at: u64) -> Result<Manifest> {
     var draft = Manifest()
     var seen_dependencies = false
+    var seen_c_sources = false
     var more = json.begin_object(input, at)?
     while more {
         json.spaces(input, at)
@@ -71,6 +97,26 @@ func parse_manifest(const input: [u8], var at: u64) -> Result<Manifest> {
             draft.source = json.string_value(input, at)?
             if !usable(draft.source) {
                 return Result<Manifest>.Err(Status.error(StatusCode.InvalidArgument, "invalid source path"))
+            }
+        } else if key == "c_sources" && !seen_c_sources {
+            seen_c_sources = true
+            var another = json.begin_array(input, at)?
+            while another {
+                json.spaces(input, at)
+                let start = at
+                let path = json.string_value(input, at)?
+                if !valid_c_source(path) {
+                    at = start
+                    return Result<Manifest>.Err(Status.error(StatusCode.InvalidArgument, "expected project-relative .c file in c_sources"))
+                }
+                for ref previous in draft.c_sources {
+                    if previous == path {
+                        at = start
+                        return Result<Manifest>.Err(Status.error(StatusCode.InvalidArgument, "duplicate C source"))
+                    }
+                }
+                draft.c_sources.push(copy path)
+                another = json.next_element(input, at)?
             }
         } else if key == "dependencies" && !seen_dependencies {
             seen_dependencies = true
