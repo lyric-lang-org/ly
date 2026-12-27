@@ -211,6 +211,7 @@ class Project {
     }
     source: [u8]
     requirements: [Requirement]
+    c_libraries: [CLibrary]
     c_sources: [[u8]]
     // FIFO admission keeps the first shortest route, even in a cycle.
     route: [u8]
@@ -223,6 +224,7 @@ class Project {
         self.directory = copy path
         self.source = replace(root, [])
         self.requirements = replace(document.dependencies, [])
+        self.c_libraries = replace(document.c_libraries, [])
         self.c_sources = replace(document.c_sources, [])
         let inserted = owner.projects.try_insert(self, path)
         assert(inserted)
@@ -319,6 +321,8 @@ class Build {
         let directory = resolve_directory(".", ".")?
         var source = self.admit(directory, "app", ".", "")?
         var args = [replace(source, [])]
+        // Keep option pairs separate: a binding name can itself be "-I".
+        var installed: [[u8]] = []
         while self.pending.first != null {
             let owner = self.pending.first!
             self.pending.remove(owner)
@@ -331,6 +335,10 @@ class Build {
                 }
                 args.push("--c-source")
                 args.push(f"{owner.directory}/{name}")
+            }
+            // Check every declaring project's minimum, even on a repeated package.
+            for ref library in owner.c_libraries {
+                add_library(installed, owner.route, library)?
             }
             for ref request in owner.requirements {
                 let route = f"{owner.route} -> {request.name}"
@@ -372,6 +380,9 @@ class Build {
                 args.push(copy request.name)
                 args.push(replace(target, []))
             }
+        }
+        for ref argument in installed {
+            args.push(replace(argument, []))
         }
         self.finish_pins()?
         return Result<[[u8]]>.Ok(replace(args, []))

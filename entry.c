@@ -33,15 +33,7 @@ static char *output;
 // Planning failures never start a compiler. Preserve that failure by default.
 static int build_status = 1;
 
-// The caller owns the arguments and keeps scratch alive until the child exits.
-static int launch_and_wait(char **args) {
-    pid_t child;
-    int error = posix_spawn(&child, args[0], NULL, NULL, args, environ);
-    if (error) {
-        errno = error;
-        perror(args[0]);
-        return -1;
-    }
+static int wait_for_child(pid_t child) {
     int status;
     while (waitpid(child, &status, 0) < 0) {
         if (errno != EINTR) {
@@ -56,6 +48,18 @@ static int launch_and_wait(char **args) {
         return 128 + WTERMSIG(status);
     }
     return -1;
+}
+
+// The caller owns the arguments and keeps scratch alive until the child exits.
+static int launch_and_wait(char **args) {
+    pid_t child;
+    int error = posix_spawn(&child, args[0], NULL, NULL, args, environ);
+    if (error) {
+        errno = error;
+        perror(args[0]);
+        return -1;
+    }
+    return wait_for_child(child);
 }
 
 // Wait for the compiler so its input files can be reclaimed after this call.
@@ -263,4 +267,71 @@ int32_t publish_lock(const uint8_t *data, uint64_t size) {
     int published = ready && !updating && link(tmp, "lyric.lock") == 0;
     unlink(tmp);
     return published;
+}
+
+// Only the trusted local tool interprets package metadata. Never run a shell.
+// Return the byte count, -2 for a missing tool, -1 for any other failure.
+int32_t project_query(const uint8_t *expression, uint64_t length, int32_t archive,
+                      uint8_t *out, uint64_t capacity) {
+    if (!length || expression[length - 1] || capacity > INT32_MAX) {
+        return -1;
+    }
+    char *args[] = {"pkg-config", "--keep-system-cflags", "--keep-system-libs",
+                    "--cflags", "--libs", (char *)expression, NULL, NULL};
+    if (archive) {
+        args[5] = "--static";
+        args[6] = (char *)expression;
+    }
+    int ends[2];
+    if (pipe(ends)) {
+        return -1;
+    }
+    posix_spawn_file_actions_t actions;
+    int error = posix_spawn_file_actions_init(&actions);
+    pid_t child;
+    if (!error) {
+        error = posix_spawn_file_actions_addclose(&actions, ends[0]);
+        if (!error) {
+            error = posix_spawn_file_actions_adddup2(&actions, ends[1], STDOUT_FILENO);
+        }
+        if (!error && ends[1] != STDOUT_FILENO) {
+            error = posix_spawn_file_actions_addclose(&actions, ends[1]);
+        }
+        if (!error) {
+            error = posix_spawnp(&child, args[0], &actions, NULL, args, environ);
+        }
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    close(ends[1]);
+    if (error) {
+        close(ends[0]);
+        return error == ENOENT ? -2 : -1;
+    }
+    // Drain before waiting; even a rejected response must not block its writer.
+    uint64_t used = 0;
+    int complete = 0;
+    while (used < capacity) {
+        ssize_t n = read(ends[0], out + used, capacity - used);
+        if (n > 0) {
+            used += (uint64_t)n;
+        } else if (!n || errno != EINTR) {
+            complete = n == 0;
+            break;
+        }
+    }
+    close(ends[0]);
+    int status = wait_for_child(child);
+    return complete && status == 0 ? (int32_t)used : -1;
+}
+
+// Follow installation symlinks (not paths supplied by a downloaded manifest).
+int32_t project_file_kind(const uint8_t *path, uint64_t length) {
+    struct stat info;
+    if (!length || path[length - 1] || stat((const char *)path, &info)) {
+        return 0;
+    }
+    if (S_ISDIR(info.st_mode)) {
+        return 2;
+    }
+    return S_ISREG(info.st_mode) ? 1 : 0;
 }

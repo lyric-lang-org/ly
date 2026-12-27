@@ -84,9 +84,81 @@ func valid_c_source(const path: [u8]) -> bool {
     return size - start > 2u64
 }
 
+// pkg-config also accepts options, package expressions and .pc paths.
+// Let a manifest supply just one package identifier per member.
+func package_name(const name: [u8]) -> bool {
+    var first = true
+    for ch in name {
+        let letter = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+        let digit = ch >= '0' && ch <= '9'
+        if !letter && !digit {
+            if first || (ch != '_' && ch != '-' && ch != '.' && ch != '+') {
+                return false
+            }
+        }
+        first = false
+    }
+    // Even a slash-free local.pc instructs pkg-config to open a file.
+    let n = len(name)
+    if n >= 3u64 && name[n - 3u64] == '.' && name[n - 2u64] == 'p' && name[n - 1u64] == 'c' {
+        return false
+    }
+    return !first
+}
+
+func minimum_version(const text: [u8]) -> bool {
+    if len(text) < 3u64 || text[0] != '>' || text[1] != '=' {
+        return false
+    }
+    var need_digit = true
+    var i = 2u64
+    while i < len(text) {
+        let ch = text[i]
+        if ch >= '0' && ch <= '9' {
+            need_digit = false
+        } else if ch == '.' && !need_digit {
+            need_digit = true
+        } else {
+            return false
+        }
+        i += 1u64
+    }
+    return !need_digit
+}
+
+func read_libraries(const input: [u8], var at: u64, var requests: [CLibrary]) -> Status {
+    var more = json.begin_object(input, at)?
+    while more {
+        json.spaces(input, at)
+        let start = at
+        let name = json.member_name(input, at)?
+        if !package_name(name) {
+            at = start
+            return Status.error(StatusCode.InvalidArgument, "invalid c_libraries package name")
+        }
+        for ref prior in requests {
+            if prior.name == name {
+                at = start
+                return Status.error(StatusCode.InvalidArgument, "duplicate c_libraries package")
+            }
+        }
+        json.spaces(input, at)
+        let value_start = at
+        let minimum = json.string_value(input, at)?
+        if !minimum_version(minimum) {
+            at = value_start
+            return Status.error(StatusCode.InvalidArgument, "expected >=version in c_libraries")
+        }
+        requests.push(CLibrary(copy name, copy minimum))
+        more = json.next_member(input, at)?
+    }
+    return Status.ok()
+}
+
 func parse_manifest(const input: [u8], var at: u64) -> Result<Manifest> {
     var draft = Manifest()
     var seen_dependencies = false
+    var seen_c_libraries = false
     var seen_c_sources = false
     var more = json.begin_object(input, at)?
     while more {
@@ -98,6 +170,9 @@ func parse_manifest(const input: [u8], var at: u64) -> Result<Manifest> {
             if !usable(draft.source) {
                 return Result<Manifest>.Err(Status.error(StatusCode.InvalidArgument, "invalid source path"))
             }
+        } else if key == "c_libraries" && !seen_c_libraries {
+            seen_c_libraries = true
+            read_libraries(input, at, draft.c_libraries)?
         } else if key == "c_sources" && !seen_c_sources {
             seen_c_sources = true
             var another = json.begin_array(input, at)?

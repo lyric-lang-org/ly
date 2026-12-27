@@ -102,6 +102,27 @@ built tools from above:
 python3 -B graders/native.py "$LY" "$LYRIC"
 ```
 
+## Installed libraries
+
+With a Chapter 6 manager, the project that needs OpenSSL adds this member
+alongside `c_sources` in its `lyric.json`:
+
+```json
+"c_libraries": {"libcrypto": ">=3.0"}
+```
+
+The application still declares only its Lyric dependency. Put `pkg-config`
+on PATH and make the installed package visible to it. `ly` checks each
+minimum before publishing pins, including on `update`. It supports one
+include directory, one library directory and one link name. On macOS it
+prefers the archive and can use a dynamic library when static selection
+is unavailable. It does not install anything. `lyric.lock` pins Git sources,
+not local libraries. Rebuild after a static library security update.
+
+```bash
+python3 -B graders/installed.py "$LY" "$LYRIC"
+```
+
 ## Local manifests
 
 For `app` beside `lyric-libs`, with both libraries inside `lyric-libs`, put
@@ -174,6 +195,7 @@ An editable sibling outside the repository does not become a download.
 3. [Build a program you don’t have yet](book/03-https.md) — fetch over HTTPS, replay offline and run a local project.
 4. [Move the tools together](book/04-bundle.md) — package the matched tools and try them without `LYRIC`.
 5. [Who brings the C files?](book/05-native.md) — build a networking client with library-supplied native code.
+6. [Who finds the installed library?](book/06-installed.md) — let the library declare its OpenSSL requirement.
 
 Each completed chapter includes a standalone walkthrough. See the [project guidance](GUIDANCE.md)
 for longer-term plans.

@@ -9,7 +9,14 @@ struct Requirement {
     origin: DependencySource
 }
 
+// A request for an installed package, not a file path or linker flags.
+struct CLibrary {
+    name: [u8]
+    minimum: [u8]
+}
+
 struct Manifest {
+    c_libraries: [CLibrary] = []
     source: [u8] = []
     dependencies: [Requirement] = []
     // Ordered, decoded names relative to this manifest, not its Lyric source.
