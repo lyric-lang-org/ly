@@ -12,6 +12,7 @@ ffi func run() -> Status {
             println(target)
         }
         Git(repository, tag) => { println("Git request") }
+        Library(id) => { println("Library request") }
     }
     return Status.ok()
 }

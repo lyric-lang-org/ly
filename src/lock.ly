@@ -16,6 +16,10 @@ struct Pin {
     commit: [u8]
     tree: [u8]
     used: bool = false
+    // Only collection edges carry this suffix. Git requests remain seven fields.
+    library: [u8] = []
+    track: [u8] = []
+    revision: [u8] = []
 }
 
 func valid_commit(const oid: [u8]) -> bool {
@@ -90,9 +94,9 @@ func decode_pins(const data: [u8], var at: u64, var pins: [Pin]) -> Status {
             json.spaces(data, at)
             let opening = at
             let text = json.string_value(data, at)?
-            if len(text) == 0u64 || len(fields) >= 7u64 {
+            if len(text) == 0u64 || len(fields) >= 10u64 {
                 at = opening
-                return Status.error(StatusCode.InvalidArgument, "expected seven nonempty fields")
+                return Status.error(StatusCode.InvalidArgument, "expected seven or ten nonempty fields")
             }
             for octet in text {
                 if octet == 0u8 {
@@ -120,7 +124,7 @@ func decode_pins(const data: [u8], var at: u64, var pins: [Pin]) -> Status {
             fields.push(copy text)
             another = json.next_element(data, at)?
         }
-        if len(fields) != 7u64 || !valid_commit(fields[5]) || !valid_commit(fields[6]) || len(fields[5]) != len(fields[6]) {
+        if (len(fields) != 7u64 && len(fields) != 10u64) || !valid_commit(fields[5]) || !valid_commit(fields[6]) || len(fields[5]) != len(fields[6]) {
             return Status.error(StatusCode.InvalidArgument, "invalid selection or commit/tree ID")
         }
         if (hosted_origin(fields[2]) || hosted_origin(fields[4])) && fields[2] != fields[4] {
@@ -131,7 +135,26 @@ func decode_pins(const data: [u8], var at: u64, var pins: [Pin]) -> Status {
                 return Status.error(StatusCode.InvalidArgument, "duplicate dependency selection")
             }
         }
-        pins.push(Pin(fields[0], fields[1], fields[2], fields[3], fields[4], fields[5], fields[6]))
+        var pin = Pin(fields[0], fields[1], fields[2], fields[3], fields[4], fields[5], fields[6])
+        if len(fields) == 10u64 {
+            pin.library = copy fields[7]
+            pin.track = copy fields[8]
+            pin.revision = copy fields[9]
+            if pin.track != "Testing" && pin.track != "Stable" && pin.track != "Legacy" {
+                return Status.error(StatusCode.InvalidArgument, "unknown collection track")
+            }
+            for ref prior in pins {
+                // Every library edge belongs to the same collection revision.
+                if len(prior.library) != 0u64 && (prior.track != pin.track || prior.revision != pin.revision) {
+                    return Status.error(StatusCode.InvalidArgument, "mixed collection revisions")
+                }
+                // Only repeated IDs must also agree on the source.
+                if prior.library == pin.library && (prior.git != pin.git || prior.tag != pin.tag || prior.origin != pin.origin || prior.commit != pin.commit || prior.tree != pin.tree) {
+                    return Status.error(StatusCode.InvalidArgument, "inconsistent library selection")
+                }
+            }
+        }
+        pins.push(pin)
         more = json.next_element(data, at)?
     }
     return json.finish(data, at)
@@ -189,6 +212,14 @@ class Build {
             json.quote(data, pin.commit)?
             data.push(',')
             json.quote(data, pin.tree)?
+            if len(pin.library) != 0u64 {
+                data.push(',')
+                json.quote(data, pin.library)?
+                data.push(',')
+                json.quote(data, pin.track)?
+                data.push(',')
+                json.quote(data, pin.revision)?
+            }
             data.push(']')
         }
         data.push(']')

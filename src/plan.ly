@@ -56,11 +56,14 @@ class Build {
     func Build(self) {
         self.selections = []
         self.pins = []
+        self.track = []
+        self.revision = []
+        self.members = []
         self.locked = false
         self.replacing = false
     }
 
-    ffi func resolve_git(self, const app: [u8], owner: Project, const name: [u8], git: [u8], tag: [u8], const route: [u8], var origin: [u8]) -> Result<[u8]> {
+    ffi func resolve_git(self, const app: [u8], owner: Project, const name: [u8], git: [u8], tag: [u8], const library: [u8], const expected: [u8], const route: [u8], var origin: [u8]) -> Result<[u8]> {
         if hosted_origin(owner.identity) && !hosted_origin(git) {
             let message = f"{route}: hosted projects require HTTPS Git dependencies"
             return Result<[u8]>.Err(Status.error(StatusCode.InvalidArgument, message))
@@ -71,7 +74,7 @@ class Build {
         var commit: [u8] = []
         if self.locked {
             for ref pin in self.pins {
-                if pin.owner == key && pin.name == name && pin.git == git && pin.tag == tag {
+                if pin.owner == key && pin.name == name && pin.git == git && pin.tag == tag && pin.library == library {
                     pin.used = true
                     location = copy pin.origin
                     commit = copy pin.commit
@@ -88,13 +91,25 @@ class Build {
         }
         var tree: [u8] = []
         let snapshot = self.select_tag(location, tag, route, commit, tree)?
+        // An explicit Git edge may have selected this tag first without
+        // a collection constraint. Check the returned commit even on reuse.
+        if !self.locked && len(library) != 0u64 && commit != expected {
+            let message = f"{route}: collection expects {expected}, but {tag} selected {commit}"
+            return Result<[u8]>.Err(Status.error(StatusCode.DataLoss, message))
+        }
         if self.locked && tree != expected_tree {
             let message = f"{route}: lyric.lock expects tree {expected_tree}, but commit {commit} has tree {tree}"
             return Result<[u8]>.Err(Status.error(StatusCode.DataLoss, message))
         }
         origin = if self.locked || hosted_origin(location) { copy location } else { lock_path(app, location) }
         if !self.locked {
-            self.pins.push(Pin(copy key, copy name, git, tag, copy origin, commit, tree))
+            var pin = Pin(copy key, copy name, git, tag, copy origin, commit, tree)
+            if len(library) != 0u64 {
+                pin.library = copy library
+                pin.track = copy self.track
+                pin.revision = copy self.revision
+            }
+            self.pins.push(pin)
         }
         return Result<[u8]>.Ok(copy snapshot)
     }
@@ -108,7 +123,8 @@ class Build {
             }
         }
         var snapshot: [u8] = []
-        snapshot.resize(256u64)
+        // Allow a full macOS PATH_MAX path for fresh and replayed snapshots.
+        snapshot.resize(1024u64)
         var count = 0u64
         if self.locked {
             count = replay_directory(ref snapshot)
@@ -295,6 +311,10 @@ class Build {
                 return Result<[u8]>.Err(Status.error(problem.code(), message))
             }
         }
+        // The application selects the collection, never an imported project.
+        if identity == "." {
+            self.track = copy document.track
+        }
         var root = resolve_manifest_directory(path, document.source, extraction, route)?
         // Different manifests cannot supply competing bindings to one compiler root.
         var cursor = self.projects.get_first()
@@ -368,8 +388,12 @@ class Build {
                             }
                         }
                     }
+                    Library(id) => {
+                        path = self.resolve_library(directory, owner, request.name, id, route, identity)?
+                        extraction = copy path
+                    }
                     Git(repository, tag) => {
-                        path = self.resolve_git(directory, owner, request.name, repository, tag, route, identity)?
+                        path = self.resolve_git(directory, owner, request.name, repository, tag, [], [], route, identity)?
                         extraction = copy path
                     }
                 }

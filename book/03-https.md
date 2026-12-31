@@ -29,8 +29,8 @@ commit or report the route, URL and revision before compilation. Only
 `ly update` reselects locked tags; if selection fails, identify the route,
 URL and tag and preserve the previous lock. `ly run` builds the current
 project privately and returns the program's status. It accepts no remote
-target. Keep all seven earlier checks and add the HTTPS, snapshot, loopback
-and CLI checks below. Run all eleven commands in the README from the checkout root.
+target. Keep all eight earlier checks and add the HTTPS, snapshot, loopback
+and CLI checks below. Run all twelve commands in the README from the checkout root.
 
 ## Give the wrong answer somewhere to live
 

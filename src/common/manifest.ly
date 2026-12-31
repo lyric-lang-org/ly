@@ -1,5 +1,6 @@
 // Values record requests. A tag is not a resolved commit.
 enum DependencySource {
+    Library(id: [u8])
     Local(path: [u8])
     Git(repository: [u8], tag: [u8])
 }
@@ -16,6 +17,7 @@ struct CLibrary {
 }
 
 struct Manifest {
+    track: [u8] = []
     c_libraries: [CLibrary] = []
     source: [u8] = []
     dependencies: [Requirement] = []

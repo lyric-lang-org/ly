@@ -34,6 +34,9 @@ with tempfile.TemporaryDirectory() as tmp:
     check(b'{"dependencies":{},"source":"app"}', b'OK app 0')
     check(b'{"source":"lib"}', b'OK lib 0')
 
+    check(b'{"source":"src","track":"Testing","dependencies":{"wire":{"library":"net"}}}',
+          b'OK src 1\ntrack Testing\nlibrary 4:wire 3:net')
+
     def reject(data, position, reason):
         offset = data.index(position) if isinstance(position, bytes) else position
         check(data, f'ERR {offset} {reason}'.encode())

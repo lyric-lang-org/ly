@@ -27,7 +27,8 @@ with tempfile.TemporaryDirectory() as tmp:
         decoy.chmod(0o700)
     home = root / 'home'
     home.mkdir()
-    env = dict(HOME=str(home), PATH=f'{links}:/usr/bin:/bin', GIT_ALLOW_PROTOCOL='')
+    env = dict(TMPDIR=str(Path(tmp).resolve()),
+               HOME=str(home), PATH=f'{links}:/usr/bin:/bin', GIT_ALLOW_PROTOCOL='')
 
     def invoke(command, **settings):
         result = subprocess.run(['ly', command], env={**env, **settings}, cwd=app,

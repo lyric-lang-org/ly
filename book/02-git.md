@@ -244,20 +244,29 @@ Start with Chapter 1's Lyric sources. Use the supplied Chapter 2 `build.sh`,
 the new tagged requests, queue expansion, lock reader and writer, and update
 path in Lyric. Keep the native sources and grader clients unchanged.
 
-**Confined execution:** The supplied `entry.c` creates private extraction
-folders under `/private/tmp` even when you set `TMPDIR`. `git.c` also assumes
-that prefix when naming private fetch refs. If your workspace excludes that
-directory, ask for a confined harness before running Git cases. Its temporary
-paths must be absolute, fit the path buffers and stay inside the workspace.
-Use the random directory names, not the host path, for private refs. Keep
-the original adapters and all grader expectations intact.
+**Scratch ownership.** Set `TMPDIR` to an absolute writable directory in
+your workspace for confined execution. The supplied `entry.c` uses that base
+or `/private/tmp` when it is absent or relative. An unusable absolute path
+must fail, not silently send work elsewhere. `mkdtemp` uses the template
+we give it; it does not consult the environment itself. Keep the private
+`ly-build` directory alive through compilation and execution, then remove
+only that directory. Git needs it even for an update that never compiles.
+
+Resolve the base with `realpath` before creating the directory. On macOS,
+`/var` can name `/private/var`. Resolving a helper but not its snapshot root
+made an in-tree dependency look like an escape. Compare canonical paths;
+keep rejecting dependencies that really do leave the snapshot.
+
+Use the two generated names (`ly-build` and `source`, each with its random
+suffix) in the temporary fetch ref. The caller's path can contain spaces or
+other characters Git forbids in refs. Keep the full path for file operations.
 
 1. Run the manifest and directory probes first. Distinguish a local path
    containing spaces from a Git request. Exercise the disk reader as well
    as the in-memory parser.
 2. Resolve one tag per distinct request. Pass the absolute repository and
    `refs/tags/` plus the tag as separate NUL-terminated byte arrays to
-   `fetch_local`. Give it writable path and commit buffers of 256 and 66
+   `fetch_local`. Give it writable path and commit buffers of 1024 and 66
    bytes. The result is the path length, zero on failure. Trim the commit
    at its first zero. Don't repeat a fetch to resize a buffer: the tag
    could move between calls.
@@ -295,6 +304,7 @@ ly=$work/out/ly
 python3 -B graders/run.py "$compiler" "$json" "$utf8" "$PWD/src"
 python3 -B graders/build.py "$ly" "$compiler" "$json" "$utf8"
 python3 -B graders/lock.py "$ly"
+python3 -B graders/scratch.py "$ly"
 python3 -B graders/revisions.py "$ly" "$compiler"
 python3 -B graders/identity.py "$ly" "$compiler"
 python3 -B graders/replay.py "$ly" "$compiler"
@@ -302,7 +312,13 @@ python3 -B graders/transitive.py "$ly" "$compiler" "$json" "$utf8"
 )
 ```
 
-All seven grader commands are required and retained. LY2-IDENTITY checks
+All eight grader commands are required and retained. LY-SCRATCH uses a
+compiler stand-in to observe the output and binding paths under a long
+absolute directory containing spaces. Require zero exit, empty stderr and
+`executed` from the generated program after the path reports for a local
+run, a fresh Git fetch and offline replay. Check the live binding contains
+the fixture file and cleanup leaves only the caller's original marker.
+The old program exited zero but used `/private/tmp` instead. LY2-IDENTITY checks
 both mixed-project orders and offline replay from a nested helper. Keep Chapter 1's manifest,
 directory and build checks. LY2-LOCK checks malformed rows and stale
 selections. LY2-REVISIONS checks both paths through a diamond. LY2-REPLAY

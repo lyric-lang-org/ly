@@ -79,20 +79,10 @@ When preparing a restricted compiler checkout, include the public
 notice files. The archive grader runs this checker; a missing checker is a
 setup failure, not evidence of missing notices.
 
-**Confined execution.** If `/private/tmp` is off limits, ask for the
-[Chapter 2 harness](02-git.md) before starting. Use a writable absolute
-workspace path for the exercise below and for both run and extraction
-scratch directories in a disposable copy. Check the longer path against
-both the creation buffer and the later checkout limit. Use only the random
-directory basename for the fetch ref, not a fixed offset into the path.
-
-Clang needs writable scratch space too. Exporting `TMPDIR` in the outer
-shell isn't enough: the bundle and CLI checks build fresh environments.
-In the disposable harness, supply a writable workspace `TMPDIR` at manager
-startup if it is missing. A clean `update` can need scratch space for Git
-checkout before any compiler starts, so setting it only for Clang misses
-that path. Keep compiler
-selection, transport restrictions and assertions intact. The loopback
+**Confined execution.** Export an absolute writable workspace `TMPDIR`
+before packaging or running the checks. A clean update needs scratch before
+Clang starts. Graders that construct a fresh environment must pass a writable
+base explicitly. The loopback
 check also needs a local listener; report a denied bind as blocked, not
 as a pass.
 
@@ -102,7 +92,7 @@ compiler=$(CDPATH= cd ../lyric && pwd -P)
 libs=$(CDPATH= cd ../lyric-libs && pwd -P)
 j=$libs/lyric-json
 u=$libs/lyric-utf8
-t=$(mktemp -d /private/tmp/ly4.XXXXXXXX)
+t=$(mktemp -d "${TMPDIR:-/private/tmp}/ly4.XXXXXXXX")
 bash package.sh "$compiler" "$j" "$u" "$t/new output"
 archive="$t/new output/lyric-macos-arm64.tar.gz"
 python3 -B graders/archive.py "$archive" "$compiler" "$j" "$u"
@@ -128,7 +118,7 @@ no `a.out`. Removing both compilers would let a silent retry go unnoticed.
 A directory that works can still be packaged wrongly;
 an archive with the right files can still launch the wrong compiler.
 
-In the same shell run all eleven earlier `python3 -B graders/…` commands
+In the same shell run all twelve earlier `python3 -B graders/…` commands
 from the [README](../README.md), starting with `run.py`, **without** its
 build or variable assignments. That checks the planner source and uses the
 extracted pair for the remaining commands. Require all earlier passes too.
@@ -149,7 +139,7 @@ its temporary home, cache and output on exit.
 ```bash
 (
 set -euo pipefail
-t=$(mktemp -d /private/tmp/ly-spin.XXXXXXXX)
+t=$(mktemp -d "${TMPDIR:-/private/tmp}/ly-spin.XXXXXXXX")
 trap 'rm -rf "$t"' EXIT
 j=../lyric-libs/lyric-json
 bash package.sh ../lyric "$j" ../lyric-libs/lyric-utf8 "$t/out"

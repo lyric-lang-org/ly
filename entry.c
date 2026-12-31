@@ -16,10 +16,28 @@ extern char **environ;
 extern int lyric_entry(void);
 
 // Build dies before compilation. Its source files belong to the process instead.
-static char scratch[] = "/private/tmp/ly-build.XXXXXXXX";
+static char scratch[PATH_MAX];
 static int owns_scratch;
 const char *build_directory(void) {
     if (!owns_scratch) {
+        const char *base = getenv("TMPDIR");
+        if (!base || base[0] != '/') {
+            base = "/private/tmp";
+        }
+        // Compare snapshot roots and their resolved children in the same
+        // namespace, even when TMPDIR uses an alias such as /var on macOS.
+        char resolved[PATH_MAX];
+        if (!realpath(base, resolved)) {
+            return NULL;
+        }
+        base = resolved;
+        const char *separator = base[strlen(base) - 1] == '/' ? "" : "/";
+        int length = snprintf(scratch, sizeof(scratch), "%s%sly-build.XXXXXXXX", base, separator);
+        if (length < 0 || (size_t)length >= sizeof(scratch)) {
+            errno = ENAMETOOLONG;
+            return NULL;
+        }
+        // Only a successful mkdtemp gives us a directory we may remove.
         if (!mkdtemp(scratch)) {
             return NULL;
         }
@@ -140,7 +158,111 @@ static int sibling_compiler(char *path) {
     return 1;
 }
 
+static const char *catalog_file;
+static const char *term;
+static int searching;
+
+int32_t catalog_mode(void) {
+    if (!term) return 0;
+    return searching ? 1 : 2;
+}
+
+uint64_t catalog_term(uint8_t *out, uint64_t capacity) {
+    size_t n = strlen(term);
+    if (n > capacity) return 0;
+    memcpy(out, term, n);
+    return n;
+}
+
+int32_t catalog_finished(void) {
+    build_status = 0;
+    return 0;
+}
+
+static int64_t read_document(int fd, uint8_t *out, uint64_t capacity) {
+    uint64_t used = 0;
+    for (;;) {
+        uint8_t extra;
+        ssize_t n = used == capacity ? read(fd, &extra, 1) : read(fd, out + used, capacity - used);
+        if (n < 0 && errno == EINTR) continue;
+        if (n == 0) return used;
+        if (n < 0 || used == capacity) return -1;
+        used += n;
+    }
+}
+
+// Fetch the same public document for every query. Never send the search term.
+static int64_t fetch_catalog(uint8_t *out, uint64_t capacity) {
+    char *args[] = {"/usr/bin/curl", "-q", "--silent", "--fail", "--proto", "=https",
+                    "--max-time", "15", "--write-out", "%{http_code}",
+                    "https://lyriclang.org/catalog.json", NULL};
+    int ends[2];
+    if (pipe(ends)) return -1;
+    pid_t child = fork();
+    if (child == 0) {
+        close(ends[0]);
+        if (dup2(ends[1], STDOUT_FILENO) < 0) _exit(127);
+        if (ends[1] != STDOUT_FILENO) close(ends[1]);
+        execv(args[0], args);
+        _exit(127);
+    }
+    close(ends[1]);
+    int64_t result = -1;
+    if (child > 0) {
+        // The final three bytes are curl's status, not part of the document.
+        uint8_t *response = malloc(capacity + 3);
+        int64_t n = response ? read_document(ends[0], response, capacity + 3) : -1;
+        close(ends[0]);
+        // Reap even when the response is unusable.
+        int status = wait_for_child(child);
+        if (status == 0 && n >= 3 && !memcmp(response + n - 3, "200", 3)) {
+            result = n - 3;
+            memcpy(out, response, result);
+        }
+        free(response);
+    } else {
+        close(ends[0]);
+    }
+    return result;
+}
+
+static int64_t read_regular_document(const char *path, uint8_t *out, uint64_t capacity) {
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return -1;
+    struct stat st;
+    int64_t n = -1;
+    if (!fstat(fd, &st) && S_ISREG(st.st_mode)) {
+        n = read_document(fd, out, capacity);
+    }
+    close(fd);
+    return n;
+}
+
+int64_t catalog_read(uint8_t *out, uint64_t capacity) {
+    if (!catalog_file) return fetch_catalog(out, capacity);
+    return read_regular_document(catalog_file, out, capacity);
+}
+
+// Building may execute native code. Never use discovery as implicit consent.
+int64_t collection_read(uint8_t *out, uint64_t capacity) {
+    const char *path = getenv("LY_COLLECTION");
+    if (!path || path[0] != '/') return -1;
+    return read_regular_document(path, out, capacity);
+}
+
 int main(int argc, char **argv) {
+    if (argc >= 2 && (!strcmp(argv[1], "info") || !strcmp(argv[1], "search"))) {
+        if ((argc != 3 && !(argc == 5 && !strcmp(argv[3], "--catalog") && argv[4][0])) ||
+            !argv[2][0] || strlen(argv[2]) > 256) {
+            fputs("usage: ly info NAME [--catalog FILE] or ly search TERM [--catalog FILE]\n", stderr);
+            return 2;
+        }
+        term = argv[2];
+        searching = !strcmp(argv[1], "search");
+        catalog_file = argc == 5 ? argv[4] : NULL;
+        lyric_entry();
+        return build_status;
+    }
     char sibling[PATH_MAX + sizeof("lyric")];
     updating = argc == 2 && !strcmp(argv[1], "update");
     int running = argc == 2 && !strcmp(argv[1], "run");
@@ -239,7 +361,7 @@ int64_t read_lock(uint8_t *out, uint64_t capacity) {
 uint64_t replay_directory(uint8_t *out, uint64_t capacity) {
     const char *root = build_directory();
     if (!root) return 0;
-    char dir[96];
+    char dir[PATH_MAX];
     int n = snprintf(dir, sizeof(dir), "%s/source.XXXXXXXX", root);
     if (n <= 0 || (size_t)n >= sizeof(dir) || (uint64_t)n > capacity) return 0;
     if (!mkdtemp(dir)) return 0;

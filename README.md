@@ -20,6 +20,36 @@ run when the program starts. A lock pins Git content, not its safety.
 - `ly update` deliberately reselects Git dependencies without compiling.
   If a dependency fails, the previous lock stays in place.
 
+## Build `ly` with `make`
+
+On Apple silicon macOS, start in the `ly` checkout. You need Apple's command
+line tools, a built Stable compiler in `../lyric/build/O2/` and the
+`../lyric-libs/lyric-json` and `../lyric-libs/lyric-utf8` checkouts.
+You don't need an installed `ly`.
+
+```bash
+make
+export LY="$PWD/build/current/ly"
+```
+
+`make` prints the export line for you to run in your shell. From another
+project, use `"$LY" run` to invoke this build. Unset `LYRIC` to use the
+bundled compiler instead of an override.
+
+| Artifact | Location |
+| --- | --- |
+| Package manager | `build/current/ly` |
+| Matching compiler | `build/current/lyric` |
+| Standard library | `build/current/stdlib/` |
+
+Keep the bundle together. Repeating `make` replaces the managed bundle,
+not `build/ly` or an installed tool. The packaging archive is temporary;
+see [Chapter 4](book/04-bundle.md#exercises) to keep a distribution archive.
+
+To rebuild and run [Chapter 8's offline example](book/08-collections.md#take-it-for-a-spin)
+in one step, use `make spin` from the `ly` checkout. It needs Git and
+Python 3, sets `LY` for the example, and prints the export line followed by `42`.
+
 ## Run with the matched tools
 
 On Apple silicon macOS with Apple command line tools, extract a trusted
@@ -44,7 +74,7 @@ may need network access on the first build.
 To **make** the archive from source, follow [Chapter 4](book/04-bundle.md#exercises).
 Only the packager needs the compiler and library checkouts.
 
-## Bootstrap and check
+## Alternative: bootstrap manually and check
 
 On macOS, use Git, a C compiler, Python 3 and a native Lyric compiler with
 `--bind FROM NAME TO` and `--emit-c --header-out FILE`. Keep its matching
@@ -60,11 +90,13 @@ export LYRIC=/absolute/path/to/lyric
 libs="$(CDPATH= cd ../lyric-libs && pwd -P)"
 JSON="$libs/lyric-json/json"
 UTF8="$libs/lyric-utf8/utf8"
-bash build.sh "$LYRIC" "$JSON" "$UTF8" build
-LY="$PWD/build/ly"
+out=$(mktemp -d "${TMPDIR:-/private/tmp}/ly-bootstrap.XXXXXXXX")
+bash build.sh "$LYRIC" "$JSON" "$UTF8" "$out/bin"
+LY="$out/bin/ly"
 python3 -B graders/run.py "$LYRIC" "$JSON" "$UTF8" "$PWD/src"
 python3 -B graders/build.py "$LY" "$LYRIC" "$JSON" "$UTF8"
 python3 -B graders/lock.py "$LY"
+python3 -B graders/scratch.py "$LY"
 python3 -B graders/revisions.py "$LY" "$LYRIC"
 python3 -B graders/identity.py "$LY" "$LYRIC"
 python3 -B graders/replay.py "$LY" "$LYRIC"
@@ -145,7 +177,7 @@ these documents in their respective directories as `lyric.json`:
 
 Put the application in `app/src/`. From `app/`, for the separate
 development build above, keep `LYRIC` exported and run
-`/absolute/path/to/build/ly build -o summary`. Choose an output path you
+`"$LY" build -o summary`. Choose an output path you
 intend the compiler to write. Run the executable separately.
 
 A dependency names a **project directory**, not its source directory.
@@ -196,6 +228,8 @@ An editable sibling outside the repository does not become a download.
 4. [Move the tools together](book/04-bundle.md) — package the matched tools and try them without `LYRIC`.
 5. [Who brings the C files?](book/05-native.md) — build a networking client with library-supplied native code.
 6. [Who finds the installed library?](book/06-installed.md) — let the library declare its OpenSSL requirement.
+7. [Discover libraries](book/07-discovery.md) — search the catalog without opening a project.
+8. [Build from a collection](book/08-collections.md) — replay a locked build offline and [write the Makefile](book/08-collections.md#write-the-makefile).
 
 Each completed chapter includes a standalone walkthrough. See the [project guidance](GUIDANCE.md)
 for longer-term plans.

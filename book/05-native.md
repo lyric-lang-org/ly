@@ -100,7 +100,7 @@ compiling. No second lock for individual C files is needed.
 
 1. Implement the reader, ownership transfer, path check and planner above.
    Trace two edges into one project and explain why both bindings survive.
-2. Keep all thirteen earlier checks, using the commands and prerequisites
+2. Keep all fourteen earlier checks, using the commands and prerequisites
    in Chapters 1–4 and the README, including loopback and the two archive
    and relocation checks. Use a newly built manager, not one on PATH.
 3. Add retained `LY5-NATIVE`. From the `ly` root in Bash, use Python 3,

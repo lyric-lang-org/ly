@@ -8,7 +8,14 @@ extern "C" func project_error(message: [u8]) -> i32
 extern "C" func update_requested() -> i32
 extern "C" func update_finished() -> i32
 
+extern "C" func catalog_mode() -> i32
+
 ffi func main() {
+    let mode = catalog_mode()
+    if mode != 0i32 {
+        discover(mode == 1i32)
+        return
+    }
     let build = Build()
     let plan = build.arguments()
     build.destroy()

@@ -1,6 +1,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 #include <sys/stat.h>
 #include <stdio.h>
 extern const char *build_directory(void);
@@ -88,7 +89,7 @@ static int cache_path(char *store, size_t capacity) {
 uint64_t fetch_tag(char *repo, uint64_t n, char *ref, uint64_t m,
                      uint8_t *out, uint64_t cap, uint8_t *oid, uint64_t room) {
     const char *root = build_directory();
-    char store[1024], dir[96], temporary[128], query[160], refspec[2048];
+    char store[1024], dir[PATH_MAX], temporary[128], query[160], refspec[2048];
     if (!root || !cache_path(store, sizeof(store)) || room < 66 || !n || !m ||
         repo[n-1] || ref[m-1] || strlen(repo) != n-1 || strlen(ref) != m-1 ||
         (repo[0] != '/' && strncmp(repo, "https://", 8))) {
@@ -102,7 +103,15 @@ uint64_t fetch_tag(char *repo, uint64_t n, char *ref, uint64_t m,
         !git_probe((char *[]){"git", "init", "-q", "--bare", "--template=", store, NULL})) {
         return 0;
     }
-    snprintf(temporary, sizeof(temporary), "refs/ly/fetch/%s", dir + strlen("/private/tmp/"));
+    // Use only the two generated components. TMPDIR may contain spaces
+    // or other characters that cannot occur in a Git ref.
+    const char *build_name = strrchr(root, '/') + 1;
+    const char *source_name = strrchr(dir, '/') + 1;
+    int ref_length = snprintf(temporary, sizeof(temporary), "refs/ly/fetch/%s/%s",
+                              build_name, source_name);
+    if (ref_length < 0 || (size_t)ref_length >= sizeof(temporary)) {
+        return 0;
+    }
     snprintf(query, sizeof(query), "%s^{commit}", temporary);
     int size = snprintf(refspec, sizeof(refspec), "%s:%s", ref, temporary);
     if (size < 0 || (size_t)size >= sizeof(refspec)) {
@@ -183,7 +192,7 @@ static int extract_entry(char *store, char *dir, char *record, size_t width) {
 
 int32_t checkout_local(char *dir, uint64_t n, char *oid, uint64_t m, char *tree, uint64_t cap) {
     char store[1024], query[80];
-    if (!n || n > 96 || dir[n-1] || (m != 41 && m != 65) || oid[m-1] || cap < m ||
+    if (!n || n > PATH_MAX || dir[n-1] || (m != 41 && m != 65) || oid[m-1] || cap < m ||
         strspn(oid, "0123456789abcdef") != m-1 || !cache_path(store, sizeof(store))) return 0;
     // A tree resolves to itself as a tree. A tag may peel to a commit.
     // Require the exact named object to be the commit, before reading its tree.

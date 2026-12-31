@@ -17,7 +17,8 @@ def project(path, source, deps):
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
-    env = dict(PATH=os.environ['PATH'], HOME=tmp, GIT_CONFIG_NOSYSTEM='1',
+    env = dict(TMPDIR=str(Path(tmp).resolve()),
+               PATH=os.environ['PATH'], HOME=tmp, GIT_CONFIG_NOSYSTEM='1',
                GIT_CONFIG_GLOBAL='/dev/null', GIT_ALLOW_PROTOCOL='file')
     repo = root / 'repo'
     app = root / 'app'

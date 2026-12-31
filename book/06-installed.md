@@ -152,7 +152,7 @@ of the compiler command before publishing pins.
 1. Starting with Chapter 5, implement these changes. Use the same Apple
    silicon macOS prerequisites plus `pkg-config` on PATH. No OpenSSL is
    required by the grader. From the manager project root rebuild the pair
-   and run all fourteen retained checks through [Chapter 5](05-native.md),
+   and run all fifteen retained checks through [Chapter 5](05-native.md),
    including the archive and bundle checks. With `LY` and `LYRIC` the
    absolute paths to the newly built manager and compiler, also run:
 

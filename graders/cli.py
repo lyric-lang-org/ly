@@ -7,7 +7,8 @@ import tempfile
 ly, compiler = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])
 with tempfile.TemporaryDirectory() as tmp:
     app = Path(tmp).resolve()
-    env = dict(PATH='/usr/bin:/bin', HOME=str(app), GIT_ALLOW_PROTOCOL='', LYRIC=str(compiler))
+    env = dict(TMPDIR=str(Path(tmp).resolve()),
+               PATH='/usr/bin:/bin', HOME=str(app), GIT_ALLOW_PROTOCOL='', LYRIC=str(compiler))
     (app / 'src').mkdir()
     source = app / 'src/main.ly'
     source.write_text('func main() { println(41) }\n')

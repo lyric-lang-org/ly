@@ -6,8 +6,10 @@ func observe(result: Result<Manifest>, offset: u64) {
     match result {
         Ok(document) => {
             println(f"OK {document.source} {len(document.dependencies)}")
+            if len(document.track) != 0u64 { println(f"track {document.track}") }
             for ref request in document.dependencies {
                 match request.origin {
+                    Library(id) => { println(f"library {len(request.name)}:{request.name} {len(id)}:{id}") }
                     Local(path) => { println(f"local {len(request.name)}:{request.name} {len(path)}:{path}") }
                     Git(repository, tag) => { println(f"git {len(request.name)}:{request.name} {len(repository)}:{repository} {len(tag)}:{tag}") }
                 }

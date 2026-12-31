@@ -29,6 +29,15 @@ func read_origin(const input: [u8], var at: u64, start: u64) -> Result<Dependenc
         json.spaces(input, at)
         let key_start = at
         let key = json.member_name(input, at)?
+        if key == "library" && len(repository) == 0u64 && len(tag) == 0u64 {
+            let id = json.string_value(input, at)?
+            let extra = json.next_member(input, at)?
+            if !usable(id) || extra {
+                at = key_start
+                return Result<DependencySource>.Err(Status.error(StatusCode.InvalidArgument, "expected only a library ID"))
+            }
+            return Result<DependencySource>.Ok(DependencySource.Library(copy id))
+        }
         if key == "git" && len(repository) == 0u64 {
             repository = json.string_value(input, at)?
             if !usable(repository) {
@@ -193,6 +202,12 @@ func parse_manifest(const input: [u8], var at: u64) -> Result<Manifest> {
                 draft.c_sources.push(copy path)
                 another = json.next_element(input, at)?
             }
+        } else if key == "track" && len(draft.track) == 0u64 {
+            let track = json.string_value(input, at)?
+            if track != "Testing" && track != "Stable" && track != "Legacy" {
+                return Result<Manifest>.Err(Status.error(StatusCode.InvalidArgument, "expected Testing, Stable or Legacy"))
+            }
+            draft.track = copy track
         } else if key == "dependencies" && !seen_dependencies {
             seen_dependencies = true
             var another = json.begin_object(input, at)?

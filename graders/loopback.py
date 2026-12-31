@@ -58,7 +58,8 @@ def project(path, source, dependency=None):
 
 with tempfile.TemporaryDirectory() as tmp:
     home = Path(tmp).resolve()
-    env = dict(PATH='/usr/bin:/bin', HOME=str(home), GIT_CONFIG_NOSYSTEM='1',
+    env = dict(TMPDIR=str(Path(tmp).resolve()),
+               PATH='/usr/bin:/bin', HOME=str(home), GIT_CONFIG_NOSYSTEM='1',
                GIT_CONFIG_GLOBAL='/dev/null', GIT_ALLOW_PROTOCOL='https', LYRIC=str(compiler))
     wrapper = home / 'observe'
     wrapper.write_text(r"""#!/bin/bash
